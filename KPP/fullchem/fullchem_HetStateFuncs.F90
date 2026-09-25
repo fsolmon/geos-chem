@@ -61,7 +61,8 @@ CONTAINS
     USE State_Chm_Mod,    ONLY : ChmState, Ind_
     USE State_Met_Mod,    ONLY : MetState
 #ifdef MOSAIC_SPECIES
-    USE Mam_Gc_Access_Mod, ONLY : MAM_Cl_Fine, MAM_NO3_Fine, MAM_SO4_Fine
+    USE Mam_Gc_Access_Mod, ONLY : MAM_Cl_Fine, MAM_Cl_Coarse,               &
+                                  MAM_NO3_Fine, MAM_SO4_Fine
 #endif
 
   ! Species ID flags
@@ -220,7 +221,18 @@ CONTAINS
     CALL Get_Theta_Ice( C(ind_HNO3), C(ind_HCl), C(ind_HBr), H )
 
     ! Halide (Br- and Cl-) concentrations
+#ifdef MOSAIC_SPECIES
+    ! FAB (MAM-decouple-std, 11.22): chloride from MAM directly, at all
+    ! levels. In the troposphere this equals the SALACL/SALCCL shadow (same
+    ! molec/cm3); above the tropopause it replaces the STD tracer, so that the
+    ! chloride amount sits on the same (MAM) sea-salt area it is divided by.
+    ! Bromide and natSurface (UCX NAT nitrate) stay on C().
+    CALL Halide_Conc( I, J, L, H,                                            &
+                      ClA = MAM_Cl_Fine  ( State_Chm, I, J, L ),             &
+                      ClC = MAM_Cl_Coarse( State_Chm, I, J, L )             )
+#else
     CALL Halide_Conc( I, J, L, H  )
+#endif
 
 #ifdef MOSAIC_SPECIES
     ! FAB (MAM-decouple-std, devnotes 11.24.6): fraction of chloride among the
@@ -336,7 +348,7 @@ CONTAINS
 !\\
 ! !INTERFACE:
 !
-  SUBROUTINE Halide_Conc( I, J, L, H )
+  SUBROUTINE Halide_Conc( I, J, L, H, ClA, ClC )
 !
 ! !USES:
 !
@@ -348,6 +360,9 @@ CONTAINS
     INTEGER,        INTENT(IN)    :: I    ! Longitude (X) index
     INTEGER,        INTENT(IN)    :: J    ! Latitude  (Y) index
     INTEGER,        INTENT(IN)    :: L    ! Altitude  (Z) index
+    ! FAB: fine/coarse sea-salt chloride [molec/cm3]; default C(ind_SALACL)
+    ! and C(ind_SALCCL). MAM builds pass MAM Cl- (fullchem_SetStateHet).
+    REAL(dp), OPTIONAL, INTENT(IN) :: ClA, ClC
 !
 ! !OUTPUT PARAMETERS:
 !
@@ -359,10 +374,17 @@ CONTAINS
 ! !LOCAL VARIABLES:
 !
     REAL(dp) :: Br_conc, Cl_conc, denom, HBr, HCl
+    REAL(dp) :: nClA, nClC   ! FAB: fine/coarse sea-salt Cl- [molec/cm3]
 
     !=======================================================================
     ! Initialization
     !=======================================================================
+
+    ! FAB: sea-salt chloride source (C() unless supplied by the caller)
+    nClA = C(ind_SALACL)
+    nClC = C(ind_SALCCL)
+    IF ( PRESENT( ClA ) ) nClA = ClA
+    IF ( PRESENT( ClC ) ) nClC = ClC
 
     ! Set Br and Cl fields of State_Het to zero
     H%Br_conc_CldG   = 0.0_dp
@@ -387,7 +409,7 @@ CONTAINS
 
     ! Br- and Cl- grid-box concentrations
     HBr = C(ind_HBr) + ( C(ind_BrSALA) * 0.7_dp ) + C(ind_BrSALC)
-    HCl = C(ind_HCl) + ( C(ind_SALACL) * 0.7_dp ) + C(ind_SALCCL)
+    HCl = C(ind_HCl) + ( nClA * 0.7_dp ) + nClC
 
     ! Get overall Br- and Cl- grid box concentrations in cloud
     CALL Get_Halide_CldConc( H, HBr, HCl, Br_conc, Cl_conc )
@@ -403,11 +425,11 @@ CONTAINS
 
     ! Split Cl- into gas-phase (G), fine sea salt (A), coarse sea salt (C)
     ! Avoid div-by-zero (all three expressions use the same denominator)
-    denom = C(ind_HCl) + ( C(ind_SALACL) * 0.7_dp ) + C(ind_SALCCL)
+    denom = C(ind_HCl) + ( nClA * 0.7_dp ) + nClC
     IF ( denom > 0.0_dp ) THEN
        H%Cl_conc_CldG = ( Cl_conc * C(ind_HCl   )          ) / denom
-       H%Cl_conc_CldA = ( Cl_conc * C(ind_SALACL) * 0.7_dp ) / denom
-       H%Cl_conc_CldC = ( Cl_conc * C(ind_SALCCL)          ) / denom
+       H%Cl_conc_CldA = ( Cl_conc * nClA * 0.7_dp ) / denom
+       H%Cl_conc_CldC = ( Cl_conc * nClC          ) / denom
     ENDIF
 
     ! Total Br- and Cl- in cloud
@@ -445,13 +467,13 @@ CONTAINS
                              conc_x    = H%Br_conc_SSC                      )
 
     ! Cl- concentration in fine sea salt aerosol
-    CALL Get_Halide_SSAConc( n_x       = C(ind_SALACL),                      &
+    CALL Get_Halide_SSAConc( n_x       = nClA,                               &
                              surf_area = H%aClArea,                          &
                              r_w       = H%aClRadi,                          &
                              conc_x    = H%Cl_conc_SSA                      )
 
     ! Cl- concentration in coarse sea salt aerosol
-    CALL Get_Halide_SSAConc( n_x       = C(ind_SALCCL),                      &
+    CALL Get_Halide_SSAConc( n_x       = nClC,                               &
                              surf_area = H%xArea(12),                        &
                              r_w       = H%xRadi(12),                        &
                              conc_x    = H%Cl_conc_SSC                      )

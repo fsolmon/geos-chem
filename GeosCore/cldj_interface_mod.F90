@@ -190,6 +190,10 @@ CONTAINS
     USE State_Met_Mod,  ONLY : MetState
     USE Time_Mod,       ONLY : GET_MONTH, GET_DAY, GET_DAY_OF_YEAR
 !ewl    USE TOMS_MOD,       ONLY : GET_OVERHEAD_O3
+#ifdef MOSAIC_SPECIES
+    USE Mam_Gc_Access_Mod, ONLY : MAM_PhotAer
+    USE UnitConv_Mod,      ONLY : MOLECULES_SPECIES_PER_CM3
+#endif
 
     IMPLICIT NONE
 !
@@ -229,6 +233,19 @@ CONTAINS
     REAL(8)            :: R_interp_factor, Q_interp_factor
     REAL(fp)           :: RH_lut(NRH)
     LOGICAL, SAVE      :: FIRST = .true.
+
+    ! FAB: dry aerosol mass [kg/m3] per Cloud-J type in the current box. STD
+    ! build: from State_Chm%AerMass / SOILDUST as before. MOSAIC_SPECIES
+    ! build: from MAM interstitial aerosol (MAM_PhotAer, devnotes 11.25.8).
+    REAL(fp)           :: mSNA, mBCPI, mBCPO, mOCPI, mOCPO, mSALA, mSALC
+    REAL(fp)           :: mDST(NDUST)
+    ! FAB: which aerosol types are passed to Cloud-J. STD build: the STD
+    ! aerosol switches, as before. MOSAIC_SPECIES build: always, since MAM
+    ! owns the aerosol whatever the STD sulfate/carbon/seasalt switches say.
+    LOGICAL            :: doSULF, doCARB, doSSALT
+#ifdef MOSAIC_SPECIES
+    INTEGER            :: id_MAMSO41
+#endif
 
     !------------------------------------------------------------------------
     ! Solar_JX inputs
@@ -417,12 +434,36 @@ CONTAINS
     ENDDO
     ENDDO
 
+#ifdef MOSAIC_SPECIES
+    ! FAB: MAM_PhotAer returns Conc x MW_g; the conversion to kg/m3 below
+    ! assumes molec/cm3, which is what fullchem_mod sets before photolysis.
+    id_MAMSO41 = Ind_('MAMSO41')
+    IF ( id_MAMSO41 <= 0 .OR. NDUST /= 7 ) THEN
+       ErrMsg = 'Run_CloudJ: MAM aerosol for Cloud-J needs MAMSO41 and NDUST=7'
+       CALL GC_Error( ErrMsg, RC, ThisLoc )
+       RETURN
+    ENDIF
+    IF ( State_Chm%Species(id_MAMSO41)%Units /= MOLECULES_SPECIES_PER_CM3 ) THEN
+       ErrMsg = 'Run_CloudJ: species must be in molec/cm3 for MAM aerosol'
+       CALL GC_Error( ErrMsg, RC, ThisLoc )
+       RETURN
+    ENDIF
+    doSULF  = .TRUE.
+    doCARB  = .TRUE.
+    doSSALT = .TRUE.
+#else
+    doSULF  = Input_Opt%LSULF
+    doCARB  = Input_Opt%LCARB
+    doSSALT = Input_Opt%LSSALT
+#endif
+
     !=================================================================
     ! For each column compute Cloud-J inputs and call Cloud_JX to compute J-values
     !=================================================================
     !$OMP PARALLEL DO       &
     !$OMP DEFAULT( SHARED ) &
     !$OMP PRIVATE( A, I, J, L, K, N, S, MW_g, BoxHt, RH_ind                    ) &
+    !$OMP PRIVATE( mSNA, mBCPI, mBCPO, mOCPI, mOCPO, mSALA, mSALC, mDST        ) &
     !$OMP PRIVATE( S_rh0, S_rhx, K_rh0, K_rhx, FRAC, RAA_eff, QAA_eff, SAA_eff ) &
     !$OMP PRIVATE( dry_to_wet_factor, SPHU_kgkg, H2O_kgkgdry, MW_kg            ) &
     !$OMP PRIVATE( R_interp_factor, Q_interp_factor                            ) &
@@ -617,6 +658,39 @@ CONTAINS
              BoxHt = State_Met%BXHEIGHT(I,J,L)
 
              !---------------------------------------
+             ! FAB: dry aerosol mass per Cloud-J type [kg/m3]
+             !---------------------------------------
+#ifdef MOSAIC_SPECIES
+             ! MAM owns the aerosol: use MAM interstitial aerosol, not the
+             ! STD tracers behind AerMass/SOILDUST (devnotes 11.25.8).
+             ! Conc x MW_g [molec/cm3 x g/mol] -> kg/m3: x 1e6/AVO x 1e-3.
+             CALL MAM_PhotAer( State_Chm, I, J, L,                            &
+                               State_Chm%GCMAM(1)%dryrad(I,J,L),              &
+                               State_Chm%GCMAM(1)%nudryrad(I,J,L),            &
+                               State_Chm%GCMAM(3)%dryrad(I,J,L),              &
+                               State_Chm%GCMAM(3)%nudryrad(I,J,L),            &
+                               mSNA, mSALA, mSALC, mBCPI, mBCPO, mOCPI,       &
+                               mOCPO, mDST )
+             mSNA  = mSNA  * 1.0e3_fp / AVO
+             mSALA = mSALA * 1.0e3_fp / AVO
+             mSALC = mSALC * 1.0e3_fp / AVO
+             mBCPI = mBCPI * 1.0e3_fp / AVO
+             mBCPO = mBCPO * 1.0e3_fp / AVO
+             mOCPI = mOCPI * 1.0e3_fp / AVO
+             mOCPO = mOCPO * 1.0e3_fp / AVO
+             mDST  = mDST  * 1.0e3_fp / AVO
+#else
+             mSNA  = State_Chm%AerMass%SO4_NH4_NIT(I,J,L)
+             mSALA = State_Chm%AerMass%SALA(I,J,L)
+             mSALC = State_Chm%AerMass%SALC(I,J,L)
+             mBCPI = State_Chm%AerMass%BCPI(I,J,L)
+             mBCPO = State_Chm%AerMass%BCPO(I,J,L)
+             mOCPI = State_Chm%AerMass%OCPISOA(I,J,L)
+             mOCPO = State_Chm%AerMass%OCPO(I,J,L)
+             mDST  = State_Chm%SOILDUST(I,J,L,1:NDUST)
+#endif
+
+             !---------------------------------------
              !  Non-aerosols in array
              !--------------------------------------
              ! Leave AERSP(L,1:3) as zero since non-aerosols (black carbon
@@ -626,7 +700,7 @@ CONTAINS
              !  Mineral dust [kg/m3] -> [g/m2]
              !--------------------------------------
              DO K = 4, 10
-                AERSP(L,K) = State_Chm%SOILDUST(I,J,L,K-3) * BoxHt * 1.d3
+                AERSP(L,K) = mDST(K-3) * BoxHt * 1.d3
              ENDDO
 
              !---------------------------------------
@@ -668,7 +742,7 @@ CONTAINS
                 ! Sulfate [dry molec/cm3] -> [wet g/m2] (troposphere only)
                 !----------------------------------------------------
 
-                IF ( Input_Opt%LSULF .AND. State_Met%InTroposphere(I,J,L) ) THEN
+                IF ( doSULF .AND. State_Met%InTroposphere(I,J,L) ) THEN
 
                    ! Get indexes to optical property LUT
                    S_rh0 = 3 + NDUST + NRHAER*(SO4_ind-1) + 1  ! SO4 index for RH=0 in NDXAER
@@ -692,7 +766,7 @@ CONTAINS
                    Q_interp_factor = QAA_eff / QAA(ind_1000,K_rhx)
 
                    ! Set concentration, converting [dry kg/m3] -> [wet g/m2]
-                   AERSP(L,S_rhx) = State_Chm%AerMass%SO4_NH4_NIT(I,J,L) * BoxHt * 1.d3 * dry_to_wet_factor &
+                   AERSP(L,S_rhx) = mSNA * BoxHt * 1.d3 * dry_to_wet_factor &
                         * Q_interp_factor / R_interp_factor
 
                 ENDIF
@@ -700,7 +774,7 @@ CONTAINS
                 !----------------------------------------------------
                 ! Carbon
                 !----------------------------------------------------
-                IF ( Input_Opt%LCARB ) THEN
+                IF ( doCARB ) THEN
 
                    !----------------------------------------------------
                    ! Black carbon
@@ -732,18 +806,18 @@ CONTAINS
                    IF ( Input_Opt%LBCAE ) THEN
 
                       ! Apply BC absorption enhancement (if using) first for hydrophilic BC
-                      AERSP(L,S_rhx) = State_Chm%AerMass%BCPI(I,J,L)                    &
+                      AERSP(L,S_rhx) = mBCPI                                            &
                            * ( Input_Opt%BCAE_1 + SAA_eff * (1.d0 - Input_Opt%BCAE_1) ) &
                            * dry_to_wet_factor * Q_interp_factor / R_interp_factor
 
                       ! Now apply hydrophobic using single scattering albedo for zero humidity
-                      AERSP(L,S_rhx) = AERSP(L,S_rhx) + State_Chm%AerMass%BCPO(I,J,L) &
+                      AERSP(L,S_rhx) = AERSP(L,S_rhx) + mBCPO &
                            * ( Input_Opt%BCAE_2 + SAA(ind_1000,K_rh0) * (1.d0 - Input_Opt%BCAE_2) )
                    ELSE
 
                       ! No BC absorption enhancement
-                      AERSP(L,S_rhx) = State_Chm%AerMass%BCPO(I,J,L) &
-                           + State_Chm%AerMass%BCPI(I,J,L)           &
+                      AERSP(L,S_rhx) = mBCPO &
+                           + mBCPI           &
                            * dry_to_wet_factor * Q_interp_factor / R_interp_factor
 
                    ENDIF
@@ -776,8 +850,8 @@ CONTAINS
                    Q_interp_factor = QAA_eff / QAA(ind_1000,K_rhx)
 
                    ! Set concentration, converting [dry kg/m3] -> [wet g/m2]
-                   AERSP(L,S_rhx) = ( State_Chm%AerMass%OCPO(I,J,L)                 &
-                        + ( State_Chm%AerMass%OCPISOA(I,J,L)                        &
+                   AERSP(L,S_rhx) = ( mOCPO                                          &
+                        + ( mOCPI                                                  &
                         * dry_to_wet_factor * Q_interp_factor / R_interp_factor ) ) &
                         * 1.d3 * BoxHt
 
@@ -787,7 +861,7 @@ CONTAINS
                 ! Seasalt [dry molec/cm3] -> [wet g/m2]
                 !----------------------------------------------------
 
-                IF ( Input_Opt%LSSALT ) THEN
+                IF ( doSSALT ) THEN
 
                    !----------------------------------------------------
                    ! Accumulation mode seasalt
@@ -814,7 +888,7 @@ CONTAINS
                    Q_interp_factor = QAA_eff / QAA(ind_1000,K_rhx)
 
                    ! Set concentration, converting [dry kg/m3] -> [wet g/m2]
-                   AERSP(L,S_rhx) = State_Chm%AerMass%SALA(I,J,L) * BoxHt * 1.d3 * dry_to_wet_factor &
+                   AERSP(L,S_rhx) = mSALA * BoxHt * 1.d3 * dry_to_wet_factor &
                         * Q_interp_factor / R_interp_factor
 
                    !----------------------------------------------------
@@ -842,7 +916,7 @@ CONTAINS
                    Q_interp_factor = QAA_eff / QAA(ind_1000,K_rhx)
 
                    ! Set concentration, converting [dry molec/cm3] -> [wet g/m2]
-                   AERSP(L,S_rhx) = State_Chm%AerMass%SALC(I,J,L) * BoxHt  * 1.d3 * dry_to_wet_factor &
+                   AERSP(L,S_rhx) = mSALC * BoxHt  * 1.d3 * dry_to_wet_factor &
                         * Q_interp_factor / R_interp_factor
 
                 ENDIF

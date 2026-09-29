@@ -71,6 +71,7 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_Na_Fine,      MAM_Na_Coarse
   PUBLIC :: MAM_Cl_Fine,      MAM_Cl_Coarse
   PUBLIC :: MAM_SeaSaltMW_Coarse
+  PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_Access_Ready
 !
 ! !PRIVATE DATA:
@@ -83,6 +84,14 @@ MODULE Mam_Gc_Access_Mod
   INTEGER, SAVE :: id_SO4 (3) = -1   ! MAMSO41/2/3   sulfate (incl. primary
                                      !               sea-salt SO4 when emitted)
   INTEGER, SAVE :: id_NH4 (3) = -1   ! MAMNH41/2/3   ammonium
+  ! For MAM_PhotAer (Cloud-J aerosol). Mode 4 = primary carbon.
+  INTEGER, SAVE :: id_BC  (4) = -1   ! MAMBC1/3/4    black carbon
+  INTEGER, SAVE :: id_POM (4) = -1   ! MAMPOM1/3/4   primary organic matter
+  INTEGER, SAVE :: id_SOA (3) = -1   ! MAMSOA1/2/3   secondary organic
+  INTEGER, SAVE :: id_MOM (4) = -1   ! MAMMOM1-4     marine organics (if any)
+  INTEGER, SAVE :: id_DST (3) = -1   ! MAMDUST1/2/3  dust
+  INTEGER, SAVE :: id_CA  (3) = -1   ! MAMCA1/2/3    dust Ca (MOSAIC)
+  INTEGER, SAVE :: id_CO3 (3) = -1   ! MAMCO31/2/3   dust carbonate (MOSAIC)
   LOGICAL, SAVE :: isReady    = .FALSE.
 
 CONTAINS
@@ -105,6 +114,20 @@ CONTAINS
     id_SO4 (3) = Ind_('MAMSO43' )
     id_NH4 (1) = Ind_('MAMNH41' ) ; id_NH4 (2) = Ind_('MAMNH42' )
     id_NH4 (3) = Ind_('MAMNH43' )
+    id_BC  (1) = Ind_('MAMBC1'  ) ; id_BC  (3) = Ind_('MAMBC3'  )
+    id_BC  (4) = Ind_('MAMBC4'  )
+    id_POM (1) = Ind_('MAMPOM1' ) ; id_POM (3) = Ind_('MAMPOM3' )
+    id_POM (4) = Ind_('MAMPOM4' )
+    id_SOA (1) = Ind_('MAMSOA1' ) ; id_SOA (2) = Ind_('MAMSOA2' )
+    id_SOA (3) = Ind_('MAMSOA3' )
+    id_MOM (1) = Ind_('MAMMOM1' ) ; id_MOM (2) = Ind_('MAMMOM2' )
+    id_MOM (3) = Ind_('MAMMOM3' ) ; id_MOM (4) = Ind_('MAMMOM4' )
+    id_DST (1) = Ind_('MAMDUST1') ; id_DST (2) = Ind_('MAMDUST2')
+    id_DST (3) = Ind_('MAMDUST3')
+    id_CA  (1) = Ind_('MAMCA1'  ) ; id_CA  (2) = Ind_('MAMCA2'  )
+    id_CA  (3) = Ind_('MAMCA3'  )
+    id_CO3 (1) = Ind_('MAMCO31' ) ; id_CO3 (2) = Ind_('MAMCO32' )
+    id_CO3 (3) = Ind_('MAMCO33' )
 
     isReady = .TRUE.
 
@@ -281,5 +304,138 @@ CONTAINS
     IF ( id_CL(3)   > 0 ) c = c + MAX( State_Chm%Species(id_CL(3))%Conc(I,J,L),   0.0_fp ) &
                                 * State_Chm%SpcData(id_CL(3))%Info%MW_g
   END FUNCTION MAM_SeaSaltMW_Coarse
+
+!------------------------------------------------------------------------------
+! Sum of Conc * MW_g of the non-negative concentrations of ids(:), i.e. a
+! MASS-like quantity in [Conc units] x [g/mol].
+!------------------------------------------------------------------------------
+  FUNCTION SumMass( State_Chm, ids, I, J, L ) RESULT( c )
+
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: ids(:), I, J, L
+    REAL(fp)                   :: c
+    INTEGER                    :: k
+
+    c = 0.0_fp
+    DO k = 1, SIZE( ids )
+       IF ( ids(k) <= 0 ) CYCLE
+       c = c + MAX( State_Chm%Species(ids(k))%Conc(I,J,L), 0.0_fp )          &
+             * State_Chm%SpcData(ids(k))%Info%MW_g
+    END DO
+
+  END FUNCTION SumMass
+
+!------------------------------------------------------------------------------
+! MAM interstitial aerosol regrouped into the aerosol types of Cloud-J's
+! AERSP input (FAB 2026-09-28, devnotes 11.25.8). Cloud-J (cldj_interface_mod)
+! otherwise builds AERSP from State_Chm%AerMass / SOILDUST, i.e. from the STD
+! aerosol tracers, so photolysis never saw MAM aerosol: MAM_OPT_to_PHOTOL fills
+! ODAER, which only the (disabled) Fast-JX path reads.
+!
+! Returns MASS-like sums, [Conc units] x [g/mol] (see SumMass); the caller
+! converts to kg/m3. Cloud-borne aerosol is excluded (it is inside droplets;
+! Cloud-J treats clouds separately). Mode 1 = accumulation, 2 = Aitken,
+! 3 = coarse, 4 = primary carbon.
+!
+!   sna       SO4 + NH4 + NO3, modes 1-2        (Cloud-J sulfate type)
+!   sala      Na + Cl, modes 1-2                (fine sea salt)
+!   salc      Na + Cl + SO4 + NH4 + NO3, mode 3 (coarse sea salt; coarse
+!             inorganics sit on sea salt or dust, lumped with sea salt here)
+!   bcpi/bcpo BC modes 1,3 / mode 4             (hydrophilic / hydrophobic)
+!   ocpi      POM 1,3 + SOA 1-3 + MOM 1-3       (hydrophilic OM, grows with RH)
+!   ocpo      POM 4 + MOM 4                     (hydrophobic OM)
+!   dust(7)   dust + Ca + CO3 of modes 1-2 and of mode 3, each spread over
+!             the 7 Cloud-J dust bins with the mode's dry lognormal
+!
+! Dust bins: radius edges 0.2, 0.325, 0.6, 1.15, 2.0, 3.25 um, the ones
+! GEOS-Chem uses to map TOMAS dust onto SOILDUST (aerosol_mod RDAER). Each
+! mode's lognormal is given by its dry volume-median radius rv and its
+! number-median radius rn (ln(rv/rn) = 3 ln^2 sigma). If the radii are not
+! usable, fine dust goes to bin 3 (0.4 um) and coarse dust to bin 6 (2.5 um).
+!------------------------------------------------------------------------------
+  SUBROUTINE MAM_PhotAer( State_Chm, I, J, L, rv1, rn1, rv3, rn3,           &
+                          sna, sala, salc, bcpi, bcpo, ocpi, ocpo, dust )
+
+    TYPE(ChmState), INTENT(IN)  :: State_Chm
+    INTEGER,        INTENT(IN)  :: I, J, L
+    REAL(fp),       INTENT(IN)  :: rv1, rn1   ! accumulation dry radii [m]
+    REAL(fp),       INTENT(IN)  :: rv3, rn3   ! coarse dry radii [m]
+    REAL(fp),       INTENT(OUT) :: sna, sala, salc, bcpi, bcpo, ocpi, ocpo
+    REAL(fp),       INTENT(OUT) :: dust(7)
+
+    REAL(fp) :: fine, crs, frac(7)
+
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+
+    sna  = SumMass( State_Chm, id_SO4(1:2), I, J, L )                         &
+         + SumMass( State_Chm, id_NH4(1:2), I, J, L )                         &
+         + SumMass( State_Chm, id_NO3(1:2), I, J, L )
+    sala = SumMass( State_Chm, id_SSLT(1:2), I, J, L )                        &
+         + SumMass( State_Chm, id_CL  (1:2), I, J, L )
+    salc = SumMass( State_Chm, id_SSLT(3:3), I, J, L )                        &
+         + SumMass( State_Chm, id_CL  (3:3), I, J, L )                        &
+         + SumMass( State_Chm, id_SO4 (3:3), I, J, L )                        &
+         + SumMass( State_Chm, id_NH4 (3:3), I, J, L )                        &
+         + SumMass( State_Chm, id_NO3 (3:3), I, J, L )
+    bcpi = SumMass( State_Chm, id_BC(1:3), I, J, L )
+    bcpo = SumMass( State_Chm, id_BC(4:4), I, J, L )
+    ocpi = SumMass( State_Chm, id_POM(1:3), I, J, L )                         &
+         + SumMass( State_Chm, id_SOA(1:3), I, J, L )                         &
+         + SumMass( State_Chm, id_MOM(1:3), I, J, L )
+    ocpo = SumMass( State_Chm, id_POM(4:4), I, J, L )                         &
+         + SumMass( State_Chm, id_MOM(4:4), I, J, L )
+
+    fine = SumMass( State_Chm, id_DST(1:2), I, J, L )                         &
+         + SumMass( State_Chm, id_CA (1:2), I, J, L )                         &
+         + SumMass( State_Chm, id_CO3(1:2), I, J, L )
+    crs  = SumMass( State_Chm, id_DST(3:3), I, J, L )                         &
+         + SumMass( State_Chm, id_CO3(3:3), I, J, L )                         &
+         + SumMass( State_Chm, id_CA (3:3), I, J, L )
+
+    CALL DustBinFrac( rv1, rn1, 3, frac )
+    dust = fine * frac
+    CALL DustBinFrac( rv3, rn3, 6, frac )
+    dust = dust + crs * frac
+
+  END SUBROUTINE MAM_PhotAer
+
+!------------------------------------------------------------------------------
+! Mass fraction of a dry lognormal mode (volume-median radius rv, number-
+! median radius rn, both [m]) in each of the 7 Cloud-J dust bins. Falls back
+! to putting everything in bin kdef if the radii are not usable.
+!------------------------------------------------------------------------------
+  SUBROUTINE DustBinFrac( rv, rn, kdef, frac )
+
+    REAL(fp), INTENT(IN)  :: rv, rn
+    INTEGER,  INTENT(IN)  :: kdef
+    REAL(fp), INTENT(OUT) :: frac(7)
+
+    REAL(fp), PARAMETER :: edge(6) = (/ 0.2e-6_fp,  0.325e-6_fp, 0.6e-6_fp,  &
+                                        1.15e-6_fp, 2.0e-6_fp,   3.25e-6_fp /)
+    REAL(fp) :: lnsg, cdf(0:7)
+    INTEGER  :: k
+
+    frac = 0.0_fp
+    IF ( rv > 0.0_fp .AND. rn > 0.0_fp .AND. rv > rn ) THEN
+       lnsg = SQRT( LOG( rv / rn ) / 3.0_fp )
+    ELSE
+       lnsg = 0.0_fp
+    ENDIF
+    IF ( lnsg < 0.05_fp .OR. lnsg > 1.5_fp ) THEN
+       frac(kdef) = 1.0_fp
+       RETURN
+    ENDIF
+
+    cdf(0) = 0.0_fp
+    cdf(7) = 1.0_fp
+    DO k = 1, 6
+       cdf(k) = 0.5_fp * ( 1.0_fp + ERF( LOG( edge(k) / rv )                  &
+                                         / ( SQRT( 2.0_fp ) * lnsg ) ) )
+    END DO
+    DO k = 1, 7
+       frac(k) = MAX( cdf(k) - cdf(k-1), 0.0_fp )
+    END DO
+
+  END SUBROUTINE DustBinFrac
 
 END MODULE Mam_Gc_Access_Mod

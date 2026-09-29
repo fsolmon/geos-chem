@@ -913,6 +913,9 @@ END IF
 !    volume evaporates, releasing that fraction of the CB mass back to the
 !    interstitial pool.
 !
+!  CLOUD-FREE (CLDF < CF_clear):  all CB is released, whatever dCLDF.
+!    Needed since CB is vertically diffused in vdiff_mod (FAB 2026-09-28).
+!
 !  On the first call (is_firstcall = .TRUE.) only the CLDF snapshot is stored;
 !  no transfer is performed to avoid a cold-start spike.
 !------------------------------------------------------------------------------
@@ -932,6 +935,8 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     ! Köhler constants: A = 2.1e-9 m → 4·A³ = 3.7044e-26 m³; Ss_strat = 0.003
     REAL(fp), PARAMETER :: A3_x4 = 3.7044e-26_fp   ! 4·(2.1e-9)³  [m³]
     REAL(fp), PARAMETER :: Ss2_s = 9.0e-6_fp        ! (0.003)²
+    ! Below this cloud fraction a box is cloud-free: all CB is released
+    REAL(fp), PARAMETER :: CF_clear = 1.0e-3_fp
 
     INTEGER  :: I, J, L, s, s_cb, m
     REAL(fp) :: CF, CF_prev, dCF, f_act, delta
@@ -949,6 +954,23 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
       CF      = State_Met%CLDF(I,J,L)
       CF_prev = CLDF_prev(I,J,L)
       dCF     = CF - CF_prev
+
+      ! FAB: cloud-free box -> release all CB to interstitial. CB is now
+      ! vertically diffused (vdiff_mod), which carries it into boxes with
+      ! no cloud; with CF staying ~0 the dCF<0 rule below never fires
+      ! there. Mixing droplets into clear air = evaporation.
+      IF ( CF < CF_clear ) THEN
+        DO s = 1, nmamgc
+          IF (mamgc(s)%iscb) CYCLE
+          s_cb = cb_partner(s)
+          IF (s_cb < 0) CYCLE
+          delta = MAX(Spc(mamgc(s_cb)%gcind)%Conc(I,J,L), 0.0_fp)
+          Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) = Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) - delta
+          Spc(mamgc(s)%gcind)%Conc(I,J,L)    = Spc(mamgc(s)%gcind)%Conc(I,J,L)    + delta
+        END DO
+        CLDF_prev(I,J,L) = CF
+        CYCLE
+      END IF
 
       IF (ABS(dCF) < 1.0e-10_fp) CYCLE
 

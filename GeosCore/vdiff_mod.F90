@@ -89,6 +89,15 @@ MODULE Vdiff_Mod
   REAL(fp), ALLOCATABLE :: ml2(:)            ! mixing lengths squared
   REAL(fp), ALLOCATABLE :: qmincg(:)         ! min. constituent concentration
 
+  ! FAB: mixing slots M = 1..nspcmix map to species mixId(M). Slots
+  ! 1..nAdvMix are the advected species (which have a SurfaceFlux);
+  ! under MAM the cloud-borne (MAMCB*) species follow, so they are
+  ! vertically diffused although they are not advected. Their surface
+  ! flux is fog-droplet deposition, -vdFogCB * rho * q(L=1) [kg/m2/s].
+  INTEGER               :: nAdvMix           ! # of advected mixing slots
+  INTEGER,  ALLOCATABLE :: mixId(:)          ! species index of mixing slot
+  REAL(fp)              :: vdFogCB = 0.0_fp  ! CB fog dep. velocity [m/s]
+
 CONTAINS
 !EOC
 !------------------------------------------------------------------------------
@@ -331,7 +340,8 @@ CONTAINS
     rpdeli   = rpdeli_arg(:,lat,:)
     zm       = zm_arg(:,lat,:)
     shflx    = shflx_arg(:,lat)
-    cflx     = sflx(:,lat,:)
+    cflx     = 0.0_fp
+    cflx(:,1:nAdvMix) = sflx(:,lat,1:nAdvMix)
     wvflx    = wvflx_arg(:,lat)
 !ewl    qp1      = as2(:,lat,:,:)
 !ewl    qp0      = as2(:,lat,:,:)
@@ -359,7 +369,7 @@ CONTAINS
     DO M = 1, nspcmix
 
        ! Point to the species concentrations
-       Conc => State_Chm%Species(M)%Conc
+       Conc => State_Chm%Species(mixId(M))%Conc
 
        ! Loop over levels (and pull out the computation
        ! of the level in reverse order, for efficiency)
@@ -378,6 +388,22 @@ CONTAINS
        Conc => NULL()
     ENDDO
     !$OMP END PARALLEL DO
+
+    ! FAB: surface flux of the MAM cloud-borne slots = fog-droplet
+    ! deposition from level 1 (plev in vdiff's top-down order). CB is a
+    ! grid-mean mixing ratio, so no cloud-fraction factor. Exponential
+    ! form: the loss over ztodt, (1-exp(-k*ztodt)) with k = vd*rho*g/dp
+    ! = vd/dz, is converted back to a flux, so it never exceeds q(L=1).
+    IF ( nspcmix > nAdvMix .and. vdFogCB > 0.0_fp ) THEN
+       DO M = nAdvMix+1, nspcmix
+       DO I = 1, plonl
+          tmp2 = vdFogCB * State_Met%AIRDEN(I,lat,1) * gravit * rpdel(I,plev)
+          cflx(I,M) = - MAX( qp0(I,plev,M), 0.0_fp )                         &
+                      * ( 1.0_fp - EXP( -tmp2 * ztodt ) )                    &
+                      / ( ztodt * gravit * rpdel(I,plev) )
+       ENDDO
+       ENDDO
+    ENDIF
 
 ! resume...
 
@@ -766,7 +792,7 @@ CONTAINS
     DO M = 1, nspcmix
     DO L = 1, plev
     DO I = 1, plonl
-      State_Chm%Species(M)%Conc(I,lat,L) = qp1(I,plev-L+1,M)
+      State_Chm%Species(mixId(M))%Conc(I,lat,L) = qp1(I,plev-L+1,M)
     ENDDO
     ENDDO
     ENDDO
@@ -1523,6 +1549,11 @@ CONTAINS
 !EOP
 !------------------------------------------------------------------------------
 !BOC
+!
+! !LOCAL VARIABLES:
+!
+    INTEGER            :: N, M, nCB, ios
+    CHARACTER(LEN=64)  :: EnvStr
 
     !=================================================================
     ! Init_Vdiff begins here!
@@ -1539,6 +1570,47 @@ CONTAINS
     plevp    = State_Grid%NZ + 1       ! # of level edges
     nspcmix  = State_Chm%nAdvect       ! # of species
     zkmin    = 0.01_fp                 ! = minimum k = kneutral * f(ri)
+
+    ! FAB: mixing slots -> species. Advected species first (as before);
+    ! under MAM, append the cloud-borne species (not advected, but
+    ! vertically diffused here). See module header.
+    nAdvMix  = State_Chm%nAdvect
+    nCB      = 0
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+    DO N = 1, State_Chm%nSpecies
+       IF ( State_Chm%SpcData(N)%Info%Is_CloudBorne ) nCB = nCB + 1
+    ENDDO
+#endif
+    nspcmix  = nAdvMix + nCB
+
+    ALLOCATE( mixId(nspcmix), STAT=RC )
+    CALL GC_CheckVar( 'vdiff_mod:MIXID', 0, RC )
+    IF ( RC /= GC_SUCCESS ) RETURN
+    mixId(1:nAdvMix) = State_Chm%Map_Advect(1:nAdvMix)
+    M = nAdvMix
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+    DO N = 1, State_Chm%nSpecies
+       IF ( State_Chm%SpcData(N)%Info%Is_CloudBorne ) THEN
+          M        = M + 1
+          mixId(M) = N
+       ENDIF
+    ENDDO
+
+    ! CB fog-droplet deposition velocity [m/s], from the environment
+    ! (MAM_CB_VDFOG) until it gets a config entry; default 0 = off.
+    vdFogCB = 0.0_fp
+    CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CB_VDFOG', EnvStr, STATUS=ios )
+    IF ( ios == 0 ) THEN
+       READ( EnvStr, *, IOSTAT=ios ) vdFogCB
+       IF ( ios /= 0 ) vdFogCB = 0.0_fp
+    ENDIF
+    vdFogCB = MAX( vdFogCB, 0.0_fp )
+#endif
+    IF ( Input_Opt%amIRoot ) THEN
+       WRITE( 6, '(a,i5,a,i5,a,es10.3)' ) 'Init_Vdiff: advected mixed:',    &
+            nAdvMix, '  MAM cloud-borne mixed:', nCB,                       &
+            '  CB fog dep. velocity [m/s]:', vdFogCB
+    ENDIF
 
     ! Set the square of the mixing lengths
     ALLOCATE( ml2(plevp), STAT=RC )
@@ -2300,6 +2372,12 @@ CONTAINS
     IF ( ALLOCATED( qmincg ) ) THEN
        DEALLOCATE( qmincg, STAT=RC )
        CALL GC_CheckVar( 'vdiff_mod.F90:QMINCG', 2, RC )
+       IF ( RC /= GC_SUCCESS ) RETURN
+    ENDIF
+
+    IF ( ALLOCATED( mixId ) ) THEN
+       DEALLOCATE( mixId, STAT=RC )
+       CALL GC_CheckVar( 'vdiff_mod.F90:MIXID', 2, RC )
        IF ( RC /= GC_SUCCESS ) RETURN
     ENDIF
 

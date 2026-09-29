@@ -104,6 +104,18 @@ MODULE WETSCAV_MOD
   INTEGER             :: id_SO2
   INTEGER             :: id_SO4
 
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+  ! FAB (devnotes 11.25.9): resuspension of rained-out MAM cloud-borne mass
+  ! when rain re-evaporates. Target = interstitial COARSE-mode partner of the
+  ! same component (MAMCB<x><m> -> MAM<x>3), as CESM-MAM does with
+  ! RAIN_EVAP_TO_COARSE_AERO (coarse mode carries all 12 MOSAIC components).
+  ! Cloud-borne number is not carried over; coarse number is added from the
+  ! resuspended volume (vol2num of mode 3). Map built once in DO_WETDEP.
+  INTEGER, ALLOCATABLE :: cbResusId(:)       ! species N -> target (-1 none)
+  INTEGER              :: id_MAMNu3 = -1
+  LOGICAL              :: cbResusReady = .FALSE.
+#endif
+
 CONTAINS
 !EOC
 !------------------------------------------------------------------------------
@@ -183,6 +195,11 @@ CONTAINS
     LDYNOCEAN         = Input_Opt%LDYNOCEAN
     ITS_A_MERCURY_SIM = Input_Opt%ITS_A_MERCURY_SIM
     ITS_A_POPS_SIM    = Input_Opt%ITS_A_POPS_SIM
+
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+    ! FAB: build the CB -> coarse resuspension map once (outside OMP loops)
+    IF ( .NOT. cbResusReady ) CALL Init_CB_Resus( Input_Opt, State_Chm )
+#endif
 
     !------------------------------------------------------------------------
     ! WetDep budget diagnostics - Part 1 of 2
@@ -3849,6 +3866,65 @@ END FUNCTION WASHFRAC_DUSTBIN
 
        ENDDO
 
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM) && !defined( LUO_WETDEP )
+       !==============================================================
+       ! (7a) FAB: R a i n o u t   o f   M A M   c l o u d - b o r n e
+       !      a e r o s o l   i n   L e v e l   1
+       !
+       ! The default scheme treats L=1 as washout-only, although
+       ! MERRA-2 forms precipitation there (DQRLSAN(1) ~ 0.9 x L=2,
+       ! Europe Jan 2014). CB species skip washout, so without this
+       ! they have no wet sink at L=1 and accumulate (devnotes
+       ! 11.25.6). Same rainout as section (4), CB species only;
+       ! STD and interstitial MAM species are unchanged. FTOP is not
+       ! modified, so surface washout below is unaffected.
+       !==============================================================
+       L = 1
+       IF ( State_Met%QQ(L,I,J) > 0e+0_fp  .and.                             &
+            State_Met%PDOWN(L,I,J) > 0e+0_fp ) THEN
+
+          K_RAIN    = LS_K_RAIN(  State_Met%QQ(L,I,J),         1.0e-6_fp )
+          F_RAINOUT = LS_F_PRIME( State_Met%QQ(L,I,J), K_RAIN, 1.0e-6_fp )
+
+          ! Adjust convective large-scale precip, as in section (4)
+          IF ( CNVSCL >= 0.0_fp ) THEN
+             F_RAINOUT = ( ( 1.0_fp - State_Met%CNV_FRC(I,J) ) * F_RAINOUT ) &
+                       + ( ( CNVSCL * State_Met%CNV_FRC(I,J) ) * F_RAINOUT )
+          ENDIF
+
+          IF ( F_RAINOUT > 0e+0_fp ) THEN
+             ERRMSG = 'RAINOUT: CB at surface'
+             CALL DO_RAINOUT_ONLY( LS         = LS,                          &
+                                   I          = I,                           &
+                                   J          = J,                           &
+                                   L          = L,                           &
+                                   IDX        = IDX,                         &
+                                   ERRMSG     = ERRMSG,                      &
+                                   F_RAINOUT  = F_RAINOUT,                   &
+                                   K_RAIN     = K_RAIN,                      &
+                                   DT         = DT,                          &
+                                   DSpc       = DSpc,                        &
+                                   Input_Opt  = Input_Opt,                   &
+                                   State_Chm  = State_Chm,                   &
+                                   State_Diag = State_Diag,                  &
+                                   State_Grid = State_Grid,                  &
+                                   State_Met  = State_Met,                   &
+                                   errPrint   = errPrint,                    &
+                                   RC         = EC,                          &
+                                   CB_Only    = .TRUE.                      )
+
+             ! Trap potential errors
+             IF ( EC /= GC_SUCCESS ) THEN
+                IF ( errPrint ) THEN
+                   ErrorMsg = 'Error encountered in "Do_Rainout_Only (7a)!'
+                ENDIF
+                RC       = EC
+                errPrint = .FALSE.
+             ENDIF
+          ENDIF
+       ENDIF
+#endif
+
        !==============================================================
        ! (7)  W a s h o u t   i n   L e v e l   1
        !==============================================================
@@ -4173,7 +4249,8 @@ END FUNCTION WASHFRAC_DUSTBIN
                                ERRMSG,     F_RAINOUT,  K_RAIN,               &
                                DT,         DSpc,       Input_Opt,            &
                                State_Chm,  State_Diag, State_Grid,           &
-                               State_Met,  errPrint,   RC                   )
+                               State_Met,  errPrint,   RC,                   &
+                               CB_Only                                      )
 !
 ! !USES:
 !
@@ -4206,6 +4283,8 @@ END FUNCTION WASHFRAC_DUSTBIN
     TYPE(GrdState),   INTENT(IN)    :: State_Grid    ! Grid State object
     TYPE(MetState),   INTENT(IN)    :: State_Met     ! Met State object
     LOGICAL,          INTENT(IN)    :: errPrint      ! Print error messages?
+    LOGICAL, OPTIONAL,INTENT(IN)    :: CB_Only       ! FAB: rain out MAM
+                                                     !  cloud-borne only
 !
 ! !INPUT/OUTPUT PARAMETERS:
 !
@@ -4299,6 +4378,11 @@ END FUNCTION WASHFRAC_DUSTBIN
        ! by MAM_ACTIVATE_EVAP in mam_driv_mod before this wet-dep step.
        IF (State_Chm%SpcData(N)%Info%MamModId > 0 .and.                   &
          .not. State_Chm%SpcData(N)%Info%Is_CloudBorne) cycle
+       ! FAB: surface-level call (WETDEP section 7a) touches CB species only
+       IF ( PRESENT( CB_Only ) ) THEN
+          IF ( CB_Only .and.                                                 &
+               .not. State_Chm%SpcData(N)%Info%Is_CloudBorne ) CYCLE
+       ENDIF
 #endif
        ! Call subroutine RAINOUT to comptue the fraction
        ! of species lost to rainout in grid box (I,J,L)
@@ -4676,9 +4760,28 @@ END FUNCTION WASHFRAC_DUSTBIN
        N           = State_Chm%Map_WetDep(NW)
 
 #if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
-       ! CB aerosol is already inside cloud droplets; skip below-cloud washout
+       ! CB aerosol is already inside cloud droplets; skip below-cloud washout.
+       ! FAB (devnotes 11.25.9): but this routine also carries the partial
+       ! re-evaporation of the rained-out mass falling from (I,J,L+1). Keep
+       ! that for CB: a fraction ALPHA2 = 0.5*ALPHA (as for all aerosols
+       ! below) returns to the air as interstitial coarse aerosol, and the
+       ! rest is passed down in DSpc. Before, CYCLE also reset DSpc to 0, so
+       ! rained-out CB was never resuspended anywhere.
        IF ( State_Chm%SpcData(N)%Info%MamModId   > 0 .AND.  &
-            State_Chm%SpcData(N)%Info%Is_CloudBorne     ) CYCLE
+            State_Chm%SpcData(N)%Info%Is_CloudBorne     ) THEN
+          ALPHA = ( ABS( Q ) * State_Met%BXHEIGHT(I,J,L) * 100e+0_fp )       &
+                  / MAX( PDOWN(L+1,I,J), 1.0e-30_fp )
+          ALPHA  = MIN( ALPHA, 1e+0_fp )
+          GAINED = MAX( DSpc(NW,L+1,I,J), 0e+0_fp ) * 0.5e+0_fp * ALPHA
+          CALL CB_Resuspend( State_Chm, N, I, J, L, GAINED )
+          IF ( F_RAINOUT > 0e+0_fp ) THEN
+             DSpc(NW,L,I,J) = DSpc(NW,L,  I,J) - GAINED
+          ELSE
+             DSpc(NW,L,I,J) = DSpc(NW,L+1,I,J) - GAINED
+          ENDIF
+          DSpc(NW,L,I,J) = MAX( 0e+0_fp, DSpc(NW,L,I,J) )
+          CYCLE
+       ENDIF
 #endif
 
        ! zero local variables
@@ -5159,10 +5262,13 @@ END FUNCTION WASHFRAC_DUSTBIN
        ! CB aerosol is already inside cloud droplets.  When precipitation
        ! evaporates, the released aerosol becomes interstitial (not CB), so
        ! re-evaporation back into the CB pool is physically incorrect.
-       ! Skip CB entirely; DSpc for CB is zeroed implicitly when the
-       ! accumulator is never written for these species.
+       ! FAB (devnotes 11.25.9): the rained-out CB mass coming down from
+       ! (I,J,L+1) is no longer discarded: it all returns to the air as
+       ! interstitial coarse aerosol (CB_Resuspend), then DSpc = 0.
        IF ( State_Chm%SpcData(N)%Info%MamModId   > 0 .AND.  &
             State_Chm%SpcData(N)%Info%Is_CloudBorne     ) THEN
+          CALL CB_Resuspend( State_Chm, N, I, J, L,                          &
+                             MAX( DSpc(NW,L+1,I,J), 0.0_fp ) )
           DSpc(NW,L,I,J) = 0.0_fp
           CYCLE
        END IF
@@ -6281,4 +6387,85 @@ END FUNCTION WASHFRAC_DUSTBIN
 
   END SUBROUTINE SETUP_WETSCAV
 !EOC
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.9): map each MAM cloud-borne MASS species MAMCB<x><m>
+! to its interstitial coarse-mode partner MAM<x>3. Cloud-borne number
+! species (MAMCBNu<m>) map to nothing: resuspended number is derived from
+! mass in CB_Resuspend.
+!------------------------------------------------------------------------------
+  SUBROUTINE Init_CB_Resus( Input_Opt, State_Chm )
+
+    USE Input_Opt_Mod, ONLY : OptInput
+    USE State_Chm_Mod, ONLY : ChmState, Ind_
+
+    TYPE(OptInput), INTENT(IN) :: Input_Opt
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+
+    CHARACTER(LEN=63) :: nam, comp
+    INTEGER           :: N, nL, nMap
+
+    IF ( ALLOCATED( cbResusId ) ) DEALLOCATE( cbResusId )
+    ALLOCATE( cbResusId( State_Chm%nSpecies ) )
+    cbResusId = -1
+    id_MAMNu3 = Ind_('MAMNu3')
+    nMap      = 0
+
+    DO N = 1, State_Chm%nSpecies
+       IF ( .NOT. State_Chm%SpcData(N)%Info%Is_CloudBorne ) CYCLE
+       nam = State_Chm%SpcData(N)%Info%Name
+       nL  = LEN_TRIM( nam )
+       IF ( nL < 7 ) CYCLE
+       IF ( nam(1:5) /= 'MAMCB' ) CYCLE
+       IF ( nam(6:7) == 'Nu' ) CYCLE             ! number: from mass
+       comp = nam(6:nL-1)                        ! strip mode digit
+       cbResusId(N) = Ind_( 'MAM' // TRIM(comp) // '3' )
+       IF ( cbResusId(N) > 0 ) nMap = nMap + 1
+    ENDDO
+
+    cbResusReady = .TRUE.
+
+    IF ( Input_Opt%amIRoot ) THEN
+       WRITE( 6, '(a,i4,a,i6)' ) 'Init_CB_Resus: CB species resuspended to '  &
+            // 'coarse mode on rain evaporation:', nMap, '   MAMNu3 id:',      &
+            id_MAMNu3
+    ENDIF
+
+  END SUBROUTINE Init_CB_Resus
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.9): return rained-out cloud-borne mass of species N,
+! MASS [same units as Spc, kg/m2 in WETDEP], to the air in box (I,J,L) as
+! interstitial coarse-mode aerosol, plus the matching coarse number at the
+! mode-3 default size. Same number convention as the SO2 -> MAMSO41/MAMNu1
+! re-evaporation code in DO_WASHOUT_ONLY (mass / density * vol2num).
+!------------------------------------------------------------------------------
+  SUBROUTINE CB_Resuspend( State_Chm, N, I, J, L, MASS )
+
+    USE State_Chm_Mod, ONLY : ChmState
+
+    TYPE(ChmState), INTENT(INOUT) :: State_Chm
+    INTEGER,        INTENT(IN)    :: N, I, J, L
+    REAL(fp),       INTENT(IN)    :: MASS
+
+    INTEGER  :: T
+    REAL(fp) :: dens
+
+    IF ( MASS <= 0.0_fp ) RETURN
+    IF ( .NOT. ALLOCATED( cbResusId ) ) RETURN
+    T = cbResusId(N)
+    IF ( T <= 0 ) RETURN
+
+    State_Chm%Species(T)%Conc(I,J,L) = State_Chm%Species(T)%Conc(I,J,L) + MASS
+
+    IF ( id_MAMNu3 > 0 ) THEN
+       dens = State_Chm%SpcData(T)%Info%Density
+       IF ( dens <= 0.0_fp ) dens = 1700.0_fp
+       State_Chm%Species(id_MAMNu3)%Conc(I,J,L) =                            &
+            State_Chm%Species(id_MAMNu3)%Conc(I,J,L)                          &
+            + MASS / dens * State_Chm%GCMAM(3)%vol2num
+    ENDIF
+
+  END SUBROUTINE CB_Resuspend
+#endif
 END MODULE WETSCAV_MOD

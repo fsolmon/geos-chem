@@ -74,6 +74,7 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_SeaSaltMW_Coarse
   PUBLIC :: MAM_Ca_Fine,      MAM_Ca_Coarse
   PUBLIC :: MAM_DustMW,       MAM_SeaSaltMW
+  PUBLIC :: MAM_CldPH_CB,     MAM_CB_Ions
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_Access_Ready
 !
@@ -95,6 +96,11 @@ MODULE Mam_Gc_Access_Mod
   INTEGER, SAVE :: id_DST (3) = -1   ! MAMDUST1/2/3  dust
   INTEGER, SAVE :: id_CA  (3) = -1   ! MAMCA1/2/3    dust Ca (MOSAIC)
   INTEGER, SAVE :: id_CO3 (3) = -1   ! MAMCO31/2/3   dust carbonate (MOSAIC)
+  ! Cloud-borne counterparts (MAMCB<x><m>), for the cloud-pH option.
+  INTEGER, SAVE :: id_CBSO4 (3) = -1, id_CBNH4(3) = -1, id_CBNO3(3) = -1
+  INTEGER, SAVE :: id_CBSSLT(3) = -1, id_CBCL (3) = -1, id_CBCA (3) = -1
+  ! Cloud pH from cloud-borne ions (env MAM_CLDPH_CB=1), default off.
+  LOGICAL, SAVE :: useCldPHCB = .FALSE.
   LOGICAL, SAVE :: isReady    = .FALSE.
 
 CONTAINS
@@ -131,8 +137,40 @@ CONTAINS
     id_CA  (3) = Ind_('MAMCA3'  )
     id_CO3 (1) = Ind_('MAMCO31' ) ; id_CO3 (2) = Ind_('MAMCO32' )
     id_CO3 (3) = Ind_('MAMCO33' )
+    CALL CBIds( 'SO4' , id_CBSO4  ) ; CALL CBIds( 'NH4', id_CBNH4 )
+    CALL CBIds( 'NO3' , id_CBNO3  ) ; CALL CBIds( 'SSLT', id_CBSSLT )
+    CALL CBIds( 'CL'  , id_CBCL   ) ; CALL CBIds( 'CA' , id_CBCA  )
+
+    ! FAB (devnotes 11.25.23): cloud-pH ion source switch. From the
+    ! environment (MAM_CLDPH_CB) until it gets a config entry; default 0.
+    BLOCK
+      CHARACTER(LEN=16) :: EnvStr
+      INTEGER           :: ios, iv
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CLDPH_CB', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         useCldPHCB = ( ios == 0 .AND. iv == 1 )
+      ENDIF
+    END BLOCK
+    ! Option needs every CB ion it reads
+    IF ( ANY( id_CBSO4 <= 0 ) .OR. ANY( id_CBNH4 <= 0 ) .OR.                  &
+         ANY( id_CBNO3 <= 0 ) .OR. ANY( id_CBSSLT <= 0 ) .OR.                 &
+         ANY( id_CBCL  <= 0 ) ) useCldPHCB = .FALSE.
 
     isReady = .TRUE.
+
+  CONTAINS
+
+    SUBROUTINE CBIds( ion, ids )
+      CHARACTER(LEN=*), INTENT(IN)  :: ion
+      INTEGER,          INTENT(OUT) :: ids(3)
+      INTEGER                       :: m
+      CHARACTER(LEN=1)              :: cm
+      DO m = 1, 3
+         WRITE( cm, '(i1)' ) m
+         ids(m) = Ind_( 'MAMCB' // TRIM( ion ) // cm )
+      END DO
+    END SUBROUTINE CBIds
 
   END SUBROUTINE MAM_Init_Access
 
@@ -393,6 +431,31 @@ CONTAINS
     c = SumMass( State_Chm, id_SSLT(1:3), I, J, L )                           &
       + SumMass( State_Chm, id_CL  (1:3), I, J, L )
   END FUNCTION MAM_SeaSaltMW
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.23): cloud pH from cloud-borne ions (env MAM_CLDPH_CB=1).
+! MAM_CldPH_CB tells SET_SO2 whether the option is on (and all MAMCB ions it
+! needs exist). MAM_CB_Ions returns the cloud-borne ion sums over modes 1-3
+! (box-mean, ion counts in Conc units); Ca is 0 if MAMCBCA is not carried.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_CldPH_CB() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = useCldPHCB
+  END FUNCTION MAM_CldPH_CB
+
+  SUBROUTINE MAM_CB_Ions( State_Chm, I, J, L, so4, nh4, no3, na, cl, ca )
+    TYPE(ChmState), INTENT(IN)  :: State_Chm
+    INTEGER,        INTENT(IN)  :: I, J, L
+    REAL(fp),       INTENT(OUT) :: so4, nh4, no3, na, cl, ca
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    so4 = SumPos( State_Chm, id_CBSO4,  I, J, L )
+    nh4 = SumPos( State_Chm, id_CBNH4,  I, J, L )
+    no3 = SumPos( State_Chm, id_CBNO3,  I, J, L )
+    na  = SumPos( State_Chm, id_CBSSLT, I, J, L )
+    cl  = SumPos( State_Chm, id_CBCL,   I, J, L )
+    ca  = SumPos( State_Chm, id_CBCA,   I, J, L )
+  END SUBROUTINE MAM_CB_Ions
 
 !------------------------------------------------------------------------------
 ! Sum of Conc * MW_g of the non-negative concentrations of ids(:), i.e. a

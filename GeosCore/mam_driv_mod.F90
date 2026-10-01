@@ -1038,7 +1038,7 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
 
     USE modal_aero_initialize_data, only: MAM_init_basics, MAM_ALLOCATE
     USE mam_opt, only: mam_init_opt
-    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access   ! FAB Step 5
+    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access, MAM_CldPH_CB   ! FAB Step 5, 11.25.23
     ! !INPUT PARAMETERS:
 !
     TYPE(OptInput), INTENT(IN)    :: Input_Opt   ! Input Options object
@@ -1196,6 +1196,7 @@ END DO
 ! outside the KPP integrator (mam_gc_access_mod). The accessors also self-
 ! initialise on first use, so this is only to keep the cost out of the run loop.
  CALL MAM_Init_Access()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud pH from cloud-borne ions (MAM_CLDPH_CB) : ', MAM_CldPH_CB()
 
 END SUBROUTINE MAM_INIT
 

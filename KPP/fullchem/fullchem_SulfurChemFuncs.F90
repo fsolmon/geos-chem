@@ -935,7 +935,8 @@ CONTAINS
                                   MAM_Na_Fine,  MAM_Na_Coarse,              &
                                   MAM_Cl_Fine,  MAM_Cl_Coarse,              &
                                   MAM_Ca_Fine,  MAM_Ca_Coarse,              &
-                                  MAM_DustMW,   MAM_SeaSaltMW
+                                  MAM_DustMW,   MAM_SeaSaltMW,            &
+                                  MAM_CldPH_CB, MAM_CB_Ions
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -1028,6 +1029,10 @@ CONTAINS
     REAL(fp)              :: Mn_tot, Mn_d,    Fe_d
     REAL(fp)              :: Fe_ant, Fe_nat,  Fe_tot
     REAL(fp)              :: Fe_d_ant, Fe_d_nat
+#ifdef MOSAIC_SPECIES
+    ! FAB (11.25.23): cloud-borne ions for the MAM_CLDPH_CB option
+    REAL(fp)              :: cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa
+#endif
 
     REAL(fp)              :: L6,L6S,L6_1,L6S_1      !XW
     REAL(fp)              :: fupdateHOCl_0  !XW
@@ -1232,8 +1237,9 @@ CONTAINS
        ! per the 11.22 rule it reads MAM directly. STD's scavenging convention
        ! is kept: 0.7 for fine (accumulation + Aitken), 1.0 for coarse.
        ! MAM species carry the ion's own MW, so number densities are ion counts.
-       ! Interstitial only: MAMCB* is not added (no cloud-borne NH4 tracer
-       ! exists, so adding CB SO4/NO3 would recreate an anion-only imbalance).
+       ! Interstitial only by default; with MAM_CLDPH_CB=1 the whole ion set is
+       ! replaced by the cloud-borne ions (MAMCBNH4 now exists), see 11.25.23
+       ! block before GET_HPLUS.
        SO4nss = 1.e+3 * ( MAM_SO4_Fine  ( State_Chm, I, J, L ) * 0.7e+0_fp  &
               +           MAM_SO4_Coarse( State_Chm, I, J, L ) )           &
               / ( LWC * AVO ) ! mcl/cm3 -> mol/L
@@ -1362,6 +1368,29 @@ CONTAINS
               Spc(id_NITs)%Conc(I,J,L) ) * CNVFAC
 #endif
        GNO3 = Spc(id_HNO3)%Conc(I,J,L) * CNVFAC ! For Fahey & Pandis decision algorithm
+
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.25.23): optional cloud pH from the CLOUD-BORNE ions
+       ! (env MAM_CLDPH_CB=1, default off). MAMCB* ARE the droplet contents,
+       ! so the STD convention above (interstitial x 0.7 fine, x 1.0 coarse)
+       ! is replaced by the cloud-borne sums over all modes. MAMCB* are box
+       ! means living only in the cloudy fraction, so the in-cloud amount is
+       ! CB/FC; gases (NH3, HNO3, HCl) stay box-mean, assumed uniform. If the
+       ! box holds no cloud-borne ions yet (cloud just formed, MAM activation
+       ! not run), the interstitial set above is kept. HMSc is unchanged.
+       IF ( MAM_CldPH_CB() ) THEN
+          CALL MAM_CB_Ions( State_Chm, I, J, L,                              &
+                            cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa )
+          IF ( cbSO4 + cbNH4 + cbNO3 + cbNa + cbCl + cbCa > 0.0_fp ) THEN
+             SO4nss = 1.e+3_fp * cbSO4 / ( FC * LWC * AVO ) ! mcl/cm3 -> mol/L
+             TNA    = 1.e+3_fp * cbNa  / ( FC * LWC * AVO )
+             TDCA   = 1.e+3_fp * cbCa  / ( FC * LWC * AVO )
+             TNH3   = ( cbNH4 / FC + Spc(id_NH3 )%Conc(I,J,L) ) * CNVFAC
+             CL     = ( cbCl  / FC + Spc(id_HCL )%Conc(I,J,L) ) * CNVFAC
+             TNO3   = ( cbNO3 / FC + Spc(id_HNO3)%Conc(I,J,L) ) * CNVFAC
+          ENDIF
+       ENDIF
+#endif
 
        ! Calculate cloud pH
        CALL GET_HPLUS( SO4nss, HMSc, TNH3, TNO3,  SO2_AfterSS,   CL, TNA, TDCA, &

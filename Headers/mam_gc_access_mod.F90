@@ -72,6 +72,8 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_Na_Fine,      MAM_Na_Coarse
   PUBLIC :: MAM_Cl_Fine,      MAM_Cl_Coarse
   PUBLIC :: MAM_SeaSaltMW_Coarse
+  PUBLIC :: MAM_Ca_Fine,      MAM_Ca_Coarse
+  PUBLIC :: MAM_DustMW,       MAM_SeaSaltMW
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_Access_Ready
 !
@@ -339,6 +341,58 @@ CONTAINS
     IF ( id_CL(3)   > 0 ) c = c + MAX( State_Chm%Species(id_CL(3))%Conc(I,J,L),   0.0_fp ) &
                                 * State_Chm%SpcData(id_CL(3))%Info%MW_g
   END FUNCTION MAM_SeaSaltMW_Coarse
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.22): MOSAIC Ca2+ (MAMCA, MW 40.08), fine / coarse, as
+! ion counts like the other single-ion accessors. Cloud-pH divalent cation
+! (SET_SO2 TDCA) in place of the STD-dust Ca+Mg estimate. MAMCA holds dust Ca
+! and, when emitted (HEMCO 5012 SSCamf), the sea-salt alkalinity carrier.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_Ca_Fine( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CA(1:2), I, J, L )
+  END FUNCTION MAM_Ca_Fine
+
+  FUNCTION MAM_Ca_Coarse( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CA(3:3), I, J, L )
+  END FUNCTION MAM_Ca_Coarse
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.22): total MAM dust, all modes, as a MASS-like quantity
+! ([Conc units] x [g/mol], see SumMass). Reconstructed from the conserved
+! "other inorganic" part MAMDUST alone, divided by its emitted mass fraction
+! (HEMCO 5021-5029 OIM/Ca/CO3 = 0.95/0.02/0.03, as DST_OIM_MF in mam_driv_mod):
+! CO3 is titrated by acid uptake and MAMCA may also carry sea-salt Ca, so
+! neither is a clean dust tracer. Replaces STD DSTbin1-7 mass in SET_SO2.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_DustMW( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    REAL(fp), PARAMETER        :: DST_OIM_MF = 0.95_fp
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumMass( State_Chm, id_DST(1:3), I, J, L ) / DST_OIM_MF
+  END FUNCTION MAM_DustMW
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.22): MAM sea salt (Na+ + Cl-), all modes, MASS-like
+! (see SumMass). Replaces STD (SALA+SALC) mass in SET_SO2.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_SeaSaltMW( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumMass( State_Chm, id_SSLT(1:3), I, J, L )                           &
+      + SumMass( State_Chm, id_CL  (1:3), I, J, L )
+  END FUNCTION MAM_SeaSaltMW
 
 !------------------------------------------------------------------------------
 ! Sum of Conc * MW_g of the non-negative concentrations of ids(:), i.e. a

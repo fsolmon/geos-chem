@@ -5063,6 +5063,17 @@ CONTAINS
         MAX( Ind_('DSTALbin6' ,'A'), 0 ) + &
         MAX( Ind_('DSTALbin7' ,'A'), 0 )
 
+#ifdef MOSAIC_SPECIES
+    ! FAB (devnotes 11.25.22): MOSAIC does HNO3/H2SO4/HCl uptake on MAM dust
+    ! itself; the STD acid-uptake scheme would act on the parallel DSTbin
+    ! population and double count it.
+    IF ( Input_Opt%LDSTUP ) THEN
+       MSG = 'MOSAIC build: acid_uptake_on_dust must be false'
+       CALL GC_Error( Msg, RC, Location )
+       RETURN
+    ENDIF
+#endif
+
     IF ( Input_Opt%LDSTUP ) THEN
        IF ( I < 21 ) THEN
           MSG = 'LDSTUP=T but COATED DUST AEROSOLS are undefined!'

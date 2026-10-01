@@ -675,7 +675,10 @@ CONTAINS
 
     ! Set molecular weight local variables
     MW_SO4  = State_Chm%SpcData(id_SO4)%Info%MW_g
+#ifndef MOSAIC_SPECIES
+    ! FAB (11.25.22): STD branch only; SALC may not exist under MAM
     MW_SALC = State_Chm%SpcData(id_SALC)%Info%MW_g
+#endif
 
     ! Convert sulfate aerosol concentrations from [v/v] to [ug/m3]
 #ifdef MOSAIC_SPECIES
@@ -930,7 +933,9 @@ CONTAINS
                                   MAM_NH4_Fine, MAM_NH4_Coarse,             &
                                   MAM_NO3_Fine, MAM_NO3_Coarse,             &
                                   MAM_Na_Fine,  MAM_Na_Coarse,              &
-                                  MAM_Cl_Fine,  MAM_Cl_Coarse
+                                  MAM_Cl_Fine,  MAM_Cl_Coarse,              &
+                                  MAM_Ca_Fine,  MAM_Ca_Coarse,              &
+                                  MAM_DustMW,   MAM_SeaSaltMW
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -1317,6 +1322,21 @@ CONTAINS
        !
        ! Get dust concentrations [MND -> ng/m3]
 
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.25.22): MAM dust mass (MAMDUST/0.95, all modes)
+       ! instead of the parallel STD DSTbin1-7 population. Used below for
+       ! the natural Fe/Mn of the metal-catalysed pathway.
+       DUST = MAM_DustMW( State_Chm, I, J, L ) * 1.e+15_fp / AVO
+
+       ! FAB (devnotes 11.25.22): divalent cation = MOSAIC Ca2+ directly
+       ! (dust Ca and any sea-salt alkalinity carrier), same 0.7 fine
+       ! scavenging ratio as TNA so that emitted sea salt stays
+       ! charge-balanced. No Mg in MOSAIC; MAM dust Ca (2 % by mass,
+       ! 5e-4 mol/g) is ~4x below the STD 2.22e-3 mol/g Ca+Mg estimate.
+       TDCA = 1.e3_fp * ( MAM_Ca_Fine  ( State_Chm, I, J, L ) * 0.7e+0_fp  &
+                        + MAM_Ca_Coarse( State_Chm, I, J, L ) )            &
+            / ( LWC * AVO ) ! mcl/cm3 -> mol/L
+#else
         DUST = ( Spc(id_DSTbin1)%Conc(I,J,L) + Spc(id_DSTbin2)%Conc(I,J,L) + Spc(id_DSTbin3)%Conc(I,J,L) + &
         Spc(id_DSTbin4)%Conc(I,J,L) + Spc(id_DSTbin5)%Conc(I,J,L) +       &
         Spc(id_DSTbin6)%Conc(I,J,L) + Spc(id_DSTbin7)%Conc(I,J,L) ) * 1.e+15_fp * &
@@ -1327,6 +1347,7 @@ CONTAINS
        !     (Engelbrecht et al., 2016)
        !     1e-12_fp from m3->L & ng->g
        TDCA     = DUST * 2.22e-15_fp / LWC
+#endif
 
        ! Get total nitrate (HNO3 + NIT) concentrations [v/v]
        ! Use a cloud scavenging ratio of 0.7 for NIT
@@ -1497,6 +1518,12 @@ CONTAINS
        ! NOTE: TOMAS uses its own dust tracers and does not
        ! carry ALKdst.  Set ALKdst to zero here. (bmy, 1/28/14)
        ALKdst = 0e+0_fp
+#elif defined( MOSAIC_SPECIES )
+       ! FAB (devnotes 11.25.22): MAM dust mass, same conversion as below
+       ! with the MW already inside MAM_DustMW. mcl/cm3 -> ug/m3
+       ALKdst = MAM_DustMW( State_Chm, I, J, L )                             &
+              * CNVFAC * 1.e+9_fp * State_Met%AD(I,J,L)                      &
+              / AIRMW / State_Met%AIRVOL(I,J,L)
 #else
 
        ! For other simulations, Sum up the contributions from
@@ -1515,11 +1542,19 @@ CONTAINS
 #endif
 
        ! mcl/cm3 -> ug/m3
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.25.22): MAM sea salt (Na+ + Cl-, all modes)
+       ! instead of STD SALA+SALC
+       ALKss  = MAM_SeaSaltMW( State_Chm, I, J, L )                          &
+              * CNVFAC * 1.e+9_fp * State_Met%AD(I,J,L)                      &
+              / AIRMW / State_Met%AIRVOL(I,J,L)
+#else
        ALKss  = ( Spc(id_SALA)%Conc(I,J,L) &
             + Spc(id_SALC)%Conc(I,J,L) ) * CNVFAC * &
             1.e+9_fp * State_Met%AD(I,J,L)                       &
             / ( AIRMW / State_Chm%SpcData(id_SALA)%Info%MW_g ) &
             / State_Met%AIRVOL(I,J,L)
+#endif
 
        ALKds = ALKdst + ALKss
 

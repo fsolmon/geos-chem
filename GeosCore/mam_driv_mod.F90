@@ -2493,6 +2493,8 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
 
        DO m = 1, nmodes
 
+          State_Chm%GCMAM(m)%fss(I,J,L) = 0.0_fp
+
           S_m = State_Chm%GCMAM(m)%saer(I,J,L)          ! [cm2/cm3]
           IF ( S_m <= 0.0_fp ) CYCLE
 
@@ -2534,6 +2536,12 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
           vtot  = SUM( vol  )
           kvtot = SUM( kvol )
           IF ( vtot <= 0.0_fp ) CYCLE
+
+          ! FAB (devnotes 11.25.17): sea-salt share of the mode dry volume, the
+          ! same fraction that sizes the SSA/SSC slot below. Used to put only
+          ! the sea-salt share of coarse NO3- in the N2O5 nitrate molarity,
+          ! so numerator and volume describe the same population.
+          State_Chm%GCMAM(m)%fss(I,J,L) = vol(cSS) / vtot
 
           ! Wet effective radius [cm]: wetrad [m] is volume-mean geometric
           reff = State_Chm%GCMAM(m)%wetrad(I,J,L)                           &

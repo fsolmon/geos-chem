@@ -55,6 +55,7 @@ MODULE Mam_container_Mod
    
      REAL(fp), POINTER :: nu(:,:,:) ! mam number concentration
      REAL(fp), POINTER :: saer(:,:,:) ! modal wet surface area [cm2/cm3]
+     REAL(fp), POINTER :: fss(:,:,:)  ! FAB: sea-salt share of mode dry volume [1] (MAM_to_HETRATES)
 
      ! Per-mode SW optical properties (all bands).
      ! 4th dimension is nswbands; the mode index is the GCMAM array subscript.
@@ -183,6 +184,15 @@ CONTAINS
        RETURN
     ENDIF
     GCMAM(n)%saer = 0.0_fp
+
+    ALLOCATE(GCMAM(n)%fss( NX, NY, NZ ), STAT=RC )
+    CALL GC_CheckVar( 'FSS', 0, RC )
+    IF ( RC /= GC_SUCCESS ) THEN
+       errMsg = 'Error allocating array FSS!'
+       CALL GC_Error( errMsg, RC, thisLoc )
+       RETURN
+    ENDIF
+    GCMAM(n)%fss = 0.0_fp
 
     ALLOCATE(GCMAM(n)%dryrad( NX, NY, NZ ), STAT=RC )
     CALL GC_CheckVar( 'DRYRAD', 0, RC )
@@ -504,6 +514,13 @@ CONTAINS
        CALL GC_CheckVar( 'MAM%hplus', 2, RC )
        IF ( RC /= GC_SUCCESS ) RETURN
        GCMAM(n)%hplus => NULL()
+     ENDIF
+
+     IF ( ASSOCIATED(GCMAM(n)%fss ) ) THEN
+       DEALLOCATE( GCMAM(n)%fss, STAT=RC )
+       CALL GC_CheckVar( 'MAM%fss', 2, RC )
+       IF ( RC /= GC_SUCCESS ) RETURN
+       GCMAM(n)%fss => NULL()
      ENDIF
 
      IF ( ASSOCIATED(GCMAM(n)%aerwat ) ) THEN

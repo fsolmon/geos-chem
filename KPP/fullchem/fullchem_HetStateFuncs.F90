@@ -62,7 +62,8 @@ CONTAINS
     USE State_Met_Mod,    ONLY : MetState
 #ifdef MOSAIC_SPECIES
     USE Mam_Gc_Access_Mod, ONLY : MAM_Cl_Fine, MAM_Cl_Coarse,               &
-                                  MAM_NO3_Fine, MAM_SO4_Fine
+                                  MAM_NO3_Fine, MAM_SO4_Fine,               &
+                                  MAM_NO3_Coarse_SS
 #endif
 
   ! Species ID flags
@@ -252,6 +253,17 @@ CONTAINS
          H%frac_SALACL = 0.0_dp
       ENDIF
     END BLOCK
+
+    ! FAB (devnotes 11.25.17): nitrate for the coarse sea-salt N2O5 channel.
+    ! The NITs shadow is ALL coarse NO3- (dust nitrate included), but the rate
+    ! law divides it by the sea-salt share of the coarse volume only, so the
+    ! nitrate molarity (and its suppression of gamma) was inflated by
+    ! Vcoarse/Vss (x1.2 Europe, x2 ocean, x70-480 over dust). Give it the
+    ! sea-salt share instead: nitrate molarity = coarse-mode mean. Read from
+    ! MAM at all levels, like the chloride above.
+    H%NITs_SSC = MAM_NO3_Coarse_SS( State_Chm, I, J, L )
+#else
+    H%NITs_SSC = 0.0_dp
 #endif
 
     !========================================================================

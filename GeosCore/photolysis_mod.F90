@@ -40,6 +40,13 @@ MODULE PHOTOLYSIS_MOD
 !BOC
    ! Species ID flags
    INTEGER :: id_NIT, id_NITs, id_SALA, id_SALC
+#ifdef MOSAIC_SPECIES
+   ! FAB (devnotes 11.25.18): enhancement factor (x J(HNO3)) for the non-sea-
+   ! salt (dust) share of MAM coarse nitrate. The sea-salt share keeps
+   ! hvAerNIT_JNITs (STD meaning: nitrate on coarse sea salt). From the
+   ! environment (MAM_JNITS_DUST) until it gets a config entry; default 1.
+   REAL(fp), SAVE :: EFdustNITs = 1.0_fp
+#endif
 
 CONTAINS
 !EOC
@@ -479,6 +486,25 @@ CONTAINS
        ENDIF
     ENDIF
 
+#ifdef MOSAIC_SPECIES
+    ! FAB (devnotes 11.25.18): coarse dust-nitrate photolysis enhancement
+    BLOCK
+      CHARACTER(LEN=64) :: EnvStr
+      INTEGER           :: ios
+      EFdustNITs = 1.0_fp
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_JNITS_DUST', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) EFdustNITs
+         IF ( ios /= 0 ) EFdustNITs = 1.0_fp
+      ENDIF
+      EFdustNITs = MAX( EFdustNITs, 0.0_fp )
+      IF ( Input_Opt%amIRoot ) THEN
+         WRITE( 6, '(a,f8.2,a,f8.2)' ) 'Init_Photolysis: MAM coarse NO3 J/J(HNO3): sea-salt share',   &
+              Input_Opt%hvAerNIT_JNITs, '  dust share (MAM_JNITS_DUST)', EFdustNITs
+      ENDIF
+    END BLOCK
+#endif
+
     ! Free pointers
     GC_Photo_ID => NULL()
     
@@ -619,7 +645,8 @@ CONTAINS
     ! FAB (MAM-decouple-std, Step 5): read MAM aerosol directly rather than the
     ! STD tracers. See the note at the FAC computation below.
     USE Mam_Gc_Access_Mod, ONLY : MAM_NO3_Fine,     MAM_NO3_Coarse,            &
-                                  MAM_SeaSalt_Fine, MAM_SeaSalt_Coarse
+                                  MAM_SeaSalt_Fine, MAM_SeaSalt_Coarse,        &
+                                  MAM_SeaSaltShare_Coarse
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -738,6 +765,19 @@ CONTAINS
 
        JscaleNITs = Input_Opt%hvAerNIT_JNITs
        JscaleNIT  = Input_Opt%hvAerNIT_JNIT
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.25.18): in STD, NITs is nitrate on coarse SEA SALT and
+       ! gets hvAerNIT_JNITs. MAM coarse nitrate (the NITs shadow) also holds
+       ! dust nitrate (internal mixture). Split by the sea-salt share of the
+       ! coarse dry volume (same fraction as the N2O5 fix, 11.25.17): the
+       ! sea-salt share keeps hvAerNIT_JNITs, the rest gets EFdustNITs.
+       BLOCK
+         REAL(fp) :: fss
+         fss        = MAM_SeaSaltShare_Coarse( State_Chm, I, J, L )
+         JscaleNITs = Input_Opt%hvAerNIT_JNITs * fss                         &
+                    + EFdustNITs * ( 1.0_fp - fss )
+       END BLOCK
+#endif
 
        ! convert reaction channel % to a fraction
        JNITChanA  = Input_Opt%JNITChanA

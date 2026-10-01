@@ -2620,10 +2620,19 @@ CONTAINS
     !
     ! Uptake on coarse sea salt (aerosol type #12)
     ! Reduce the rate of this HNO3 pathway in accordance with the yield
+#ifdef MOSAIC_SPECIES
+    ! FAB (MAM, devnotes 11.25.17): sea-salt share of MAM coarse NO3-, to
+    ! match the sea-salt volume xVol(SSC); C(ind_NITs) is all coarse NO3-.
+    CALL N2O5_InorgOrg(                                                     &
+         H,      H%xVol(SSC),  0.0_dp,      H%xH2O(SSC),                    &
+         0.0_dp, H%xRadi(SSC), H%NITs_SSC,  C(ind_SALCCL),                  &
+         gamma,  Y_ClNO2,      Rp,          SA                             )
+#else
     CALL N2O5_InorgOrg(                                                     &
          H,      H%xVol(SSC),  0.0_dp,      H%xH2O(SSC),                    &
          0.0_dp, H%xRadi(SSC), C(ind_NITs), C(ind_SALCCL),                  &
          gamma,  Y_ClNO2,      Rp,          SA                             )
+#endif
     !
     ktmp = Ars_L1k( H%ClearFr * SA, Rp, gamma, srMw )
     k    = k + ktmp - ( ktmp * Y_ClNO2 )
@@ -2683,10 +2692,19 @@ CONTAINS
     IF ( H%stratBox ) RETURN
     !
     ! Properties of inorganic (SNA) sea salt coated with organics
+#ifdef MOSAIC_SPECIES
+    ! FAB (MAM, devnotes 11.25.17): sea-salt share of coarse NO3-, as in
+    ! N2O5uptkByH2O (both calls must agree: they share one gamma).
+    CALL N2O5_InorgOrg(                                                      &
+         H,      H%xVol(SSC),  0.0_dp,      H%xH2O(SSC),                     &
+         0.0_dp, H%xRadi(SSC), H%NITs_SSC,  C(ind_SALCCL),                   &
+         gamma,  Y_ClNO2,      Rp,          SA                              )
+#else
     CALL N2O5_InorgOrg(                                                      &
          H,      H%xVol(SSC),  0.0_dp,      H%xH2O(SSC),                     &
          0.0_dp, H%xRadi(SSC), C(ind_NITs), C(ind_SALCCL),                   &
          gamma,  Y_ClNO2,      Rp,          SA                              )
+#endif
     !
     ! Total loss rate of N2O5 (kN2O5) on SNA+ORG+SSA aerosol
     k = Ars_L1k( H%ClearFr * SA, Rp, gamma, SR_MW(ind_N2O5) )

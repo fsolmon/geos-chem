@@ -65,6 +65,7 @@ MODULE Mam_Gc_Access_Mod
 !
   PUBLIC :: MAM_Init_Access
   PUBLIC :: MAM_NO3_Fine,     MAM_NO3_Coarse
+  PUBLIC :: MAM_NO3_Coarse_SS, MAM_SeaSaltShare_Coarse
   PUBLIC :: MAM_SeaSalt_Fine, MAM_SeaSalt_Coarse
   PUBLIC :: MAM_SO4_Fine,     MAM_SO4_Coarse
   PUBLIC :: MAM_NH4_Fine,     MAM_NH4_Coarse
@@ -179,6 +180,40 @@ CONTAINS
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
     c = SumPos( State_Chm, id_NO3(3:3), I, J, L )
   END FUNCTION MAM_NO3_Coarse
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.17): coarse nitrate on the sea-salt share of the coarse
+! mode, i.e. MAM_NO3_Coarse x GCMAM(3)%fss (sea-salt share of the mode dry
+! volume, set in MAM_to_HETRATES). This is the STD meaning of NITs (nitrate on
+! coarse sea salt) and matches the SSC slot volume xVol(12) that the N2O5 rate
+! law divides by. Coarse = mode 3, as id_*(3) throughout this module.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_NO3_Coarse_SS( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    c = 0.0_fp
+    IF ( .NOT. ASSOCIATED( State_Chm%GCMAM ) ) RETURN
+    IF ( SIZE( State_Chm%GCMAM ) < 3 ) RETURN
+    IF ( .NOT. ASSOCIATED( State_Chm%GCMAM(3)%fss ) ) RETURN
+    c = MAM_NO3_Coarse( State_Chm, I, J, L ) * State_Chm%GCMAM(3)%fss(I,J,L)
+  END FUNCTION MAM_NO3_Coarse_SS
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.18): sea-salt share [0-1] of the coarse-mode dry volume
+! (GCMAM(3)%fss, set in MAM_to_HETRATES). 1 if not available (STD-like: all
+! coarse nitrate treated as sea-salt nitrate).
+!------------------------------------------------------------------------------
+  FUNCTION MAM_SeaSaltShare_Coarse( State_Chm, I, J, L ) RESULT( f )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: f
+    f = 1.0_fp
+    IF ( .NOT. ASSOCIATED( State_Chm%GCMAM ) ) RETURN
+    IF ( SIZE( State_Chm%GCMAM ) < 3 ) RETURN
+    IF ( .NOT. ASSOCIATED( State_Chm%GCMAM(3)%fss ) ) RETURN
+    f = MIN( MAX( State_Chm%GCMAM(3)%fss(I,J,L), 0.0_fp ), 1.0_fp )
+  END FUNCTION MAM_SeaSaltShare_Coarse
 
 !------------------------------------------------------------------------------
 ! MAM fine-mode sea salt as Na+ + Cl-, the analogue of STD SALA.

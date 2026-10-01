@@ -171,6 +171,7 @@
      REAL(dp) :: SO4_molal      ! Sulfate concentration [M]
      REAL(dp) :: NIT_conc_SSA   ! Cl- in fine sea salt [mol/kg H2O]
      REAL(dp) :: NIT_conc_SSC   ! Cl- in coarse sea salt [mol/kg H2O]
+     REAL(dp) :: NITs_SSC       ! FAB (MAM): coarse NO3- on the sea-salt share of the coarse mode [molec/cm3]
      REAL(dp) :: PI             ! PI constant
      REAL(dp) :: pHCloud        ! Cloud PH
      REAL(dp) :: pHSSA(2)       ! Sea salt pH (1=fine, 2=coarse)

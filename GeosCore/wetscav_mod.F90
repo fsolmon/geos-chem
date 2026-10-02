@@ -100,6 +100,7 @@ MODULE WETSCAV_MOD
   INTEGER             :: id_H2O2
   INTEGER             :: id_NK01
   INTEGER             :: id_NH3
+  INTEGER             :: id_HCl      ! FAB 11.25.25 (MAM cloud-water uptake)
   INTEGER             :: id_SF01
   INTEGER             :: id_SO2
   INTEGER             :: id_SO4
@@ -1268,6 +1269,7 @@ CONTAINS
     USE Species_Mod,   ONLY : Species
     USE State_Chm_Mod, ONLY : ChmState
     USE State_Met_Mod, ONLY : MetState
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CldUptkDone   ! FAB 11.25.25
 !
 ! !INPUT PARAMETERS:
 !
@@ -1304,6 +1306,8 @@ CONTAINS
 !
     ! Scalars
     REAL(fp)               :: Ki, SO2LOSS
+    REAL(fp)               :: NOLIQ        ! FAB 11.25.25
+    LOGICAL                :: CBUPTK       ! FAB 11.25.25
 #ifdef LUO_WETDEP
     REAL(fp)               :: LIQCLD, ICECLD
     REAL(fp)               :: YCLDICE, FICE, FC, RAINRATE
@@ -1500,10 +1504,23 @@ CONTAINS
               ( .not. SpcInfo%WD_Is_HNO3 )   .and. &
               ( .not. SpcInfo%WD_Is_H2SO4 ) ) THEN
 
+       ! FAB (devnotes 11.25.25): with the MAM cloud-water uptake, the NH3
+       ! and HCl dissolved in the liquid cloud of this cell were moved into
+       ! the cloud-borne NH4/Cl this step and rain out with them; keep only
+       ! the ice retention for the remaining gas.
+       CBUPTK = ( N == id_NH3 .or. N == id_HCl )
+       IF ( CBUPTK ) CBUPTK = MAM_CldUptkDone( I, J, L )
+       NOLIQ  = 0.0_fp
+
        ! Compute Ki, the loss rate of a gas-phase species from
        ! the convective updraft (Eq. 1, Jacob et al, 2000)
-       CALL COMPUTE_Ki( SpcInfo,  p_C_H2O, p_CLDICE, &
-                        p_CLDLIQ, K_RAIN,  p_T,      Ki )
+       IF ( CBUPTK ) THEN
+          CALL COMPUTE_Ki( SpcInfo,  p_C_H2O, p_CLDICE, &
+                           NOLIQ,    K_RAIN,  p_T,      Ki )
+       ELSE
+          CALL COMPUTE_Ki( SpcInfo,  p_C_H2O, p_CLDICE, &
+                           p_CLDLIQ, K_RAIN,  p_T,      Ki )
+       ENDIF
 
 
        ! Compute RAINFRAC, the fraction of rained-out H2O2
@@ -1531,6 +1548,13 @@ CONTAINS
          RAINFRAC = GET_RAINFRAC( K_RAIN, F, DT )
        END IF
        CALL APPLY_RAINOUT_EFF( p_T, SpcInfo, RAINFRAC )
+       ! FAB (devnotes 11.25.25): HNO3 dissolved in the liquid cloud was
+       ! moved into the cloud-borne NO3 by the MAM cloud-water uptake and
+       ! rains out with it (cells flagged only where SET_SO2 found liquid
+       ! cloud, T > 258 K).
+       IF ( SpcInfo%WD_Is_HNO3 ) THEN
+          IF ( MAM_CldUptkDone( I, J, L ) ) RAINFRAC = 0.0_fp
+       ENDIF
 #else
        RAINFRAC = GET_RAINFRAC( K_RAIN, F, DT )
        CALL APPLY_RAINOUT_EFF( p_T, SpcInfo, RAINFRAC )
@@ -6104,6 +6128,7 @@ END FUNCTION WASHFRAC_DUSTBIN
     ! Define species ID flags
     id_NK01   = Ind_('NK01'  )
     id_NH3    = Ind_('NH3'  )
+    id_HCl    = Ind_('HCl'  )
     id_SF01   = Ind_('SF01'  )
     id_DUST01 = Ind_('DUST01')
     id_SO2    = Ind_('SO2'  )

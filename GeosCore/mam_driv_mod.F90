@@ -187,6 +187,7 @@ SUBROUTINE MAM_DRIV( Input_Opt,  State_Chm, State_Diag, &
                                       load_pbuf, unload_pbuf
     USE modal_aero_amicphys, only: modal_aero_amicphys_intr
     use mam_opt , only : mam_aero_sw,mam_aero_lw, mamoptdiag
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CldUptake, MAM_CldSO4ByNum   ! FAB 11.25.25-26
     !
 ! !INPUT PARAMETERS:
 !
@@ -469,10 +470,20 @@ CALL load_pbuf( pbuf, lchnk, pcols, &
 
       IF (mdo_cloudchem > 0 .and. is_cbsim) then
         !updating sulfate from aq.chem mass in the cb accumulation mode
-        
+        ! FAB (devnotes 11.25.26): or split over the CB modes by activated
+        ! number (E3SM faqgain_so4), namelist mam_cldchem_so4_bynum
+        IF ( MAM_CldSO4ByNum() ) THEN
+          CALL MAM_CldChem_SO4ByNum( vmrcw, physta%paqso4, deltat, loffset )
+        ELSE
         l2 = lptr_so4_cw_amode(modeptr_accum) - loffset
         vmrcw(1:pcols,1:pver,l2) = vmrcw(1:pcols,1:pver,l2) +  &
                                    physta%paqso4(1:pcols,1:pver)*mwdry/adv_mass(l2)*deltat
+        END IF
+
+        ! FAB (devnotes 11.25.25): cloud-water uptake of NH3/HNO3/HCl into
+        ! the cloud-borne NH4/NO3/Cl (E3SM setsox, mosaic_aqchem_optaa > 0)
+        IF ( MAM_CldUptake() ) CALL MAM_CldChem_Uptake( vmr, vmrcw,        &
+                                       physta%cld, loffset, State_Grid )
       END IF
       
 !------------------------------
@@ -691,6 +702,162 @@ END IF
 
 
   END SUBROUTINE MAM_DRIV
+
+!------------------------------------------------------------------------------
+! !IROUTINE: MAM_CldChem_SO4ByNum
+!
+! FAB (devnotes 11.25.26): aqueous sulfate (PSO4AQ, kg/kg/s box mean) added
+! to the cloud-borne SO4 of each mode in proportion to its activated (CB)
+! number, as E3SM sox_cldaero_update does with faqgain_so4 (accumulation
+! number forced >= 1e-10 so the mass always has a home). Lets activated
+! Aitken particles grow in cloud, so amicphys can rename them (it sees the CB
+! change through qqcw_precldchem). Same weights as MAM_CldChem_Uptake.
+!------------------------------------------------------------------------------
+  SUBROUTINE MAM_CldChem_SO4ByNum( vmrcw, paqso4, deltat, loffset )
+
+    USE chem_mods,       ONLY : gas_pcnst, adv_mass
+    USE physconst,       ONLY : mwdry
+    USE modal_aero_data, ONLY : ntot_amode, numptrcw_amode, modeptr_accum,    &
+                                lptr_so4_cw_amode
+
+    REAL(r8), INTENT(INOUT) :: vmrcw (pcols,pver,gas_pcnst)
+    REAL(r8), INTENT(IN)    :: paqso4(pcols,pver)
+    REAL(r8), INTENT(IN)    :: deltat
+    INTEGER,  INTENT(IN)    :: loffset
+
+    INTEGER  :: n, L, m, l2
+    REAL(r8) :: sumw, w(ntot_amode)
+
+    DO L = 1, pver
+    DO n = 1, pcols
+       IF ( paqso4(n,L) <= 0.0_r8 ) CYCLE
+       sumw = 0.0_r8
+       DO m = 1, ntot_amode
+          w(m) = 0.0_r8
+          IF ( lptr_so4_cw_amode(m) <= 0 ) CYCLE
+          IF ( numptrcw_amode(m) > 0 )                                       &
+             w(m) = MAX( 0.0_r8, vmrcw(n,L,numptrcw_amode(m)-loffset) )
+          IF ( m == modeptr_accum ) w(m) = MAX( 1.0e-10_r8, w(m) )
+          sumw = sumw + w(m)
+       END DO
+       DO m = 1, ntot_amode
+          IF ( w(m) <= 0.0_r8 ) CYCLE
+          l2 = lptr_so4_cw_amode(m) - loffset
+          vmrcw(n,L,l2) = vmrcw(n,L,l2) + ( w(m) / sumw )                    &
+                        * paqso4(n,L) * mwdry / adv_mass(l2) * deltat
+       END DO
+    END DO
+    END DO
+
+  END SUBROUTINE MAM_CldChem_SO4ByNum
+
+!------------------------------------------------------------------------------
+! !IROUTINE: MAM_CldChem_Uptake
+!
+! FAB (devnotes 11.25.25): cloud-water uptake of NH3, HNO3 and HCl into the
+! cloud-borne NH4+, NO3- and Cl- (E3SM setsox + sox_cldaero_update with
+! mosaic_aqchem_optaa > 0), on the cloud-pH option-1 convention.
+!
+! SET_SO2 (previous chemistry step) stored, per cloudy cell, the in-cloud
+! gas-phase fraction x of each total at its cloud pH, with its own Henry
+! constants. Here, with the CURRENT gas g and cloud-borne c (box means,
+! mol/mol) and cloud fraction FC:
+!     in-cloud total   T  = g + c/FC        (gas uniform over the box)
+!     equilibrium gas     x T  in the cloudy air
+!     box transfer     dg = FC ( x T - g )  (< 0: uptake, > 0: release)
+!     g <- g + dg ,  c <- c - dg
+! which keeps g >= (1-FC) g and c >= (1-x) c, so no clipping is needed.
+! Gains are spread over the CB modes by activated number (E3SM faqgain),
+! losses in proportion to each mode's amount. Sulfate is not touched (GC
+! SET_SO2/KPP -> PSO4AQ). Cells done are flagged for wetscav, which then
+! skips the liquid-cloud rainout of the three gases (already in CB).
+!------------------------------------------------------------------------------
+  SUBROUTINE MAM_CldChem_Uptake( vmr, vmrcw, cld, loffset, State_Grid )
+
+    USE State_Grid_Mod,    ONLY : GrdState
+    USE chem_mods,         ONLY : gas_pcnst
+    USE modal_aero_data,   ONLY : ntot_amode, numptrcw_amode, modeptr_accum,  &
+                                  lptr_nh4_cw_amode, lptr_no3_cw_amode,       &
+                                  lptr_cl_cw_amode
+    USE Mam_Gc_Access_Mod, ONLY : MAM_Get_CldGasFrac, MAM_Set_CldUptkDone
+
+    REAL(r8),       INTENT(INOUT) :: vmr  (pcols,pver,gas_pcnst)
+    REAL(r8),       INTENT(INOUT) :: vmrcw(pcols,pver,gas_pcnst)
+    REAL(r8),       INTENT(IN)    :: cld  (pcols,pver)
+    INTEGER,        INTENT(IN)    :: loffset
+    TYPE(GrdState), INTENT(IN)    :: State_Grid
+
+    REAL(r8), PARAMETER :: FC_MIN = 1.0e-4_r8   ! as SET_SO2
+    INTEGER  :: I, J, L, n, m, s, lg, lc(ntot_amode)
+    LOGICAL  :: ok
+    REAL(fp) :: xg(3)
+    REAL(r8) :: fc, g, c, dg, sumw, w(ntot_amode)
+
+    DO L = 1, State_Grid%NZ
+    DO J = 1, State_Grid%NY
+    DO I = 1, State_Grid%NX
+       n = J + (I-1)*State_Grid%NY
+       CALL MAM_Get_CldGasFrac( I, J, L, ok, xg )
+       fc = cld(n,L)
+       ok = ok .AND. ( fc >= FC_MIN )
+       CALL MAM_Set_CldUptkDone( I, J, L, ok )
+       IF ( .NOT. ok ) CYCLE
+       fc = MIN( fc, 1.0_r8 )
+
+       ! gain weights = activated number per mode (accumulation forced > 0)
+       DO m = 1, ntot_amode
+          w(m) = 0.0_r8
+          IF ( numptrcw_amode(m) > 0 )                                       &
+             w(m) = MAX( 0.0_r8, vmrcw(n,L,numptrcw_amode(m)-loffset) )
+       END DO
+       w(modeptr_accum) = MAX( 1.0e-10_r8, w(modeptr_accum) )
+
+       DO s = 1, 3
+          SELECT CASE ( s )
+          CASE ( 1 )
+             lg = l_nh3g  ; lc = lptr_nh4_cw_amode(1:ntot_amode)
+          CASE ( 2 )
+             lg = l_hno3g ; lc = lptr_no3_cw_amode(1:ntot_amode)
+          CASE ( 3 )
+             lg = l_hclg  ; lc = lptr_cl_cw_amode (1:ntot_amode)
+          END SELECT
+          IF ( lg <= 0 ) CYCLE
+          lg = lg - loffset
+
+          g = MAX( 0.0_r8, vmr(n,L,lg) )
+          c = 0.0_r8 ; sumw = 0.0_r8
+          DO m = 1, ntot_amode
+             IF ( lc(m) <= 0 ) CYCLE
+             c    = c    + MAX( 0.0_r8, vmrcw(n,L,lc(m)-loffset) )
+             sumw = sumw + w(m)
+          END DO
+          IF ( sumw <= 0.0_r8 ) CYCLE
+
+          dg = fc * ( REAL( xg(s), r8 ) * ( g + c / fc ) - g )
+          IF ( dg < 0.0_r8 ) THEN
+             ! uptake: gas -> CB, by activated number
+             DO m = 1, ntot_amode
+                IF ( lc(m) <= 0 ) CYCLE
+                vmrcw(n,L,lc(m)-loffset) = MAX( 0.0_r8,                      &
+                     vmrcw(n,L,lc(m)-loffset) ) - dg * w(m) / sumw
+             END DO
+          ELSE IF ( dg > 0.0_r8 .AND. c > 0.0_r8 ) THEN
+             ! release: CB -> gas, proportional to each mode's amount
+             DO m = 1, ntot_amode
+                IF ( lc(m) <= 0 ) CYCLE
+                vmrcw(n,L,lc(m)-loffset) = MAX( 0.0_r8,                      &
+                     vmrcw(n,L,lc(m)-loffset) ) * ( 1.0_r8 - dg / c )
+             END DO
+          ELSE
+             CYCLE
+          ENDIF
+          vmr(n,L,lg) = g + dg
+       END DO
+    END DO
+    END DO
+    END DO
+
+  END SUBROUTINE MAM_CldChem_Uptake
 
 !------------------------------------------------------------------------------
 ! !IROUTINE: MAM_COLDSTART_FROM_GC
@@ -916,6 +1083,14 @@ END IF
 !  CLOUD-FREE (CLDF < CF_clear):  all CB is released, whatever dCLDF.
 !    Needed since CB is vertically diffused in vdiff_mod (FAB 2026-09-28).
 !
+!  CLOUD CYCLING (FAB devnotes 11.25.27, namelist mam_cb_cycle_tau > 0):
+!    at any CLDF, a fraction r = 1 - exp(-dt/tau) of the cloud volume is
+!    renewed each step: the cloud evaporates r x CLDF of its volume (CB
+!    fraction r -> interstitial, same mode) and forms the same volume in
+!    clear air (activation as above with dCLDF = r x CLDF), both from the
+!    pre-cycling state. Net CLDF unchanged. Gives the cloud-borne pool the
+!    return path to clear air that it lacks at constant cloud fraction.
+!
 !  On the first call (is_firstcall = .TRUE.) only the CLDF snapshot is stored;
 !  no transfer is performed to avoid a cold-start spike.
 !------------------------------------------------------------------------------
@@ -925,6 +1100,7 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     USE State_Met_Mod,  ONLY : MetState
     USE State_Chm_Mod,  ONLY : ChmState
     USE Species_Mod,    ONLY : SpcConc
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CBCycleTau   ! FAB 11.25.27
 
     TYPE(GrdState), INTENT(IN)    :: State_Grid
     TYPE(MetState), INTENT(IN)    :: State_Met
@@ -940,12 +1116,18 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
 
     INTEGER  :: I, J, L, s, s_cb, m
     REAL(fp) :: CF, CF_prev, dCF, f_act, delta
+    REAL(fp) :: tau, rcyc, d_ev, d_ac
 
     ! On first call: snapshot CLDF and return without any transfer.
     IF (is_firstcall) THEN
       CLDF_prev(:,:,:) = State_Met%CLDF(:,:,:)
       RETURN
     END IF
+
+    ! FAB (11.25.27): renewed cloud-volume fraction per step
+    tau  = MAM_CBCycleTau()
+    rcyc = 0.0_fp
+    IF ( tau > 0.0_fp ) rcyc = 1.0_fp - EXP( -deltat / ( tau * 3600.0_fp ) )
 
     DO L = 1, State_Grid%NZ
     DO J = 1, State_Grid%NY
@@ -970,6 +1152,26 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
         END DO
         CLDF_prev(I,J,L) = CF
         CYCLE
+      END IF
+
+      ! FAB (11.25.27): cloud cycling at constant CLDF (evaporate r x CF of
+      ! the cloud volume, form the same volume in clear air)
+      IF ( rcyc > 0.0_fp ) THEN
+        DO s = 1, nmamgc
+          IF (mamgc(s)%iscb) CYCLE
+          s_cb = cb_partner(s)
+          IF (s_cb < 0) CYCLE
+          m = mamgc(s)%modId
+          f_act = MIN(1.0_fp,                                               &
+                      State_Chm%GCMAM(m)%hygro(I,J,L)                     &
+                      * 27.0_fp                                             &
+                      * (2.0_fp * State_Chm%GCMAM(m)%nudryrad(I,J,L))**3  &
+                      * Ss2_s / A3_x4 )
+          d_ev = rcyc * MAX(Spc(mamgc(s_cb)%gcind)%Conc(I,J,L), 0.0_fp)
+          d_ac = f_act * MAX(Spc(mamgc(s)%gcind)%Conc(I,J,L), 0.0_fp) * rcyc * CF
+          Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) = Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) - d_ev + d_ac
+          Spc(mamgc(s)%gcind)%Conc(I,J,L)    = Spc(mamgc(s)%gcind)%Conc(I,J,L)    + d_ev - d_ac
+        END DO
       END IF
 
       IF (ABS(dCF) < 1.0e-10_fp) CYCLE
@@ -1038,7 +1240,9 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
 
     USE modal_aero_initialize_data, only: MAM_init_basics, MAM_ALLOCATE
     USE mam_opt, only: mam_init_opt
-    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access, MAM_CldPH_CB   ! FAB Step 5, 11.25.23
+    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access, MAM_CldPH_CB, MAM_CldPH_CaFac, &  ! FAB Step 5, 11.25.23
+                                  MAM_CldUptake, MAM_Init_CldUptake,                  & ! FAB 11.25.25
+                                  MAM_CldSO4ByNum, MAM_CBCycleTau                       ! FAB 11.25.26-27
     ! !INPUT PARAMETERS:
 !
     TYPE(OptInput), INTENT(IN)    :: Input_Opt   ! Input Options object
@@ -1196,7 +1400,12 @@ END DO
 ! outside the KPP integrator (mam_gc_access_mod). The accessors also self-
 ! initialise on first use, so this is only to keep the cost out of the run loop.
  CALL MAM_Init_Access()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud pH from cloud-borne ions (MAM_CLDPH_CB) : ', MAM_CldPH_CB()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-pH ion source MAM_CLDPH_CB (0 int, 1 CB/FC, 2 int+CB) : ', MAM_CldPH_CB()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-pH Ca2+ factor MAM_CLDPH_CAF : ', MAM_CldPH_CaFac()
+ CALL MAM_Init_CldUptake( State_Grid%NX, State_Grid%NY, State_Grid%NZ )
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-water NH3/HNO3/HCl uptake into CB (mam_cldchem_uptake) : ', MAM_CldUptake()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: aqueous SO4 split over CB modes by number (mam_cldchem_so4_bynum) : ', MAM_CldSO4ByNum()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: CB cloud-cycling time scale [h] (mam_cb_cycle_tau, <=0 off) : ', MAM_CBCycleTau()
 
 END SUBROUTINE MAM_INIT
 

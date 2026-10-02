@@ -2588,10 +2588,17 @@ CONTAINS
     Spc                  => State_Chm%Species
     H2O2s                => State_Chm%H2O2AfterChem
     SO2s                 => State_Chm%SO2AfterChem
-    State_Chm%isCloud    =  0.0_fp
-!    State_Chm%pHcloud    =  0.0_fp
-    State_Chm%pHcloud    =  4.5_fp
-    State_Chm%QLxpHcloud =  0.0_fp
+    ! FAB (devnotes 11.25.24): reset only when the cloud pH is computed here.
+    ! In fullchem (Do_SulfateMod_Cld = F) SET_SO2 sets these per box before
+    ! KPP; this full-run call came after and overwrote them with 4.5 / 0,
+    ! so History Chem_pHCloud/isCloud were constant. Only LUO_WETDEP reads
+    ! pHCloud after this point.
+    IF ( State_Chm%Do_SulfateMod_Cld ) THEN
+       State_Chm%isCloud    =  0.0_fp
+!       State_Chm%pHcloud    =  0.0_fp
+       State_Chm%pHcloud    =  4.5_fp
+       State_Chm%QLxpHcloud =  0.0_fp
+    ENDIF
 #ifdef LUO_WETDEP
     State_Chm%pHrain     =  5.6_fp
     State_Chm%QQpHrain   =  0.0_fp

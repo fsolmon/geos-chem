@@ -936,7 +936,9 @@ CONTAINS
                                   MAM_Cl_Fine,  MAM_Cl_Coarse,              &
                                   MAM_Ca_Fine,  MAM_Ca_Coarse,              &
                                   MAM_DustMW,   MAM_SeaSaltMW,            &
-                                  MAM_CldPH_CB, MAM_CB_Ions
+                                  MAM_CldPH_CB, MAM_CB_Ions,               &
+                                  MAM_CldPH_CaFac,                         &
+                                  MAM_CldUptake, MAM_Set_CldGasFrac
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -1032,6 +1034,9 @@ CONTAINS
 #ifdef MOSAIC_SPECIES
     ! FAB (11.25.23): cloud-borne ions for the MAM_CLDPH_CB option
     REAL(fp)              :: cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa
+    ! FAB (11.25.25): option-1 CB ions used -> store gas fractions for uptake
+    LOGICAL               :: cbUsed
+    REAL(fp)              :: xgNH3, xgHNO3, xgHCl
 #endif
 
     REAL(fp)              :: L6,L6S,L6_1,L6S_1      !XW
@@ -1069,6 +1074,11 @@ CONTAINS
     State_Chm%isCloud(I,J,L)    = 0.0_fp
     State_Chm%pHCloud(I,J,L)    = 0.0_fp
     State_Chm%QLxpHCloud(I,J,L) = 0.0_fp
+#ifdef MOSAIC_SPECIES
+    ! FAB (11.25.25): no cloud-water uptake in this cell unless set below
+    cbUsed = .FALSE.
+    IF ( MAM_CldUptake() ) CALL MAM_Set_CldGasFrac( I, J, L, .FALSE. )
+#endif
     State_Chm%HSO3_aq(I,J,L)    = 1.0e-32_fp
     State_Chm%SO3_aq(I,J,L)     = 1.0e-32_fp
     DTCHEM                      = GET_TS_CHEM()  ! Timestep [s]
@@ -1238,8 +1248,9 @@ CONTAINS
        ! is kept: 0.7 for fine (accumulation + Aitken), 1.0 for coarse.
        ! MAM species carry the ion's own MW, so number densities are ion counts.
        ! Interstitial only by default; with MAM_CLDPH_CB=1 the whole ion set is
-       ! replaced by the cloud-borne ions (MAMCBNH4 now exists), see 11.25.23
-       ! block before GET_HPLUS.
+       ! replaced by the cloud-borne ions / FC (11.25.23), with MAM_CLDPH_CB=2
+       ! the cloud-borne ions are added with the same factors (11.25.24); see
+       ! the blocks before GET_HPLUS.
        SO4nss = 1.e+3 * ( MAM_SO4_Fine  ( State_Chm, I, J, L ) * 0.7e+0_fp  &
               +           MAM_SO4_Coarse( State_Chm, I, J, L ) )           &
               / ( LWC * AVO ) ! mcl/cm3 -> mol/L
@@ -1371,14 +1382,14 @@ CONTAINS
 
 #ifdef MOSAIC_SPECIES
        ! FAB (devnotes 11.25.23): optional cloud pH from the CLOUD-BORNE ions
-       ! (env MAM_CLDPH_CB=1, default off). MAMCB* ARE the droplet contents,
+       ! (env MAM_CLDPH_CB=1, default 0). MAMCB* ARE the droplet contents,
        ! so the STD convention above (interstitial x 0.7 fine, x 1.0 coarse)
        ! is replaced by the cloud-borne sums over all modes. MAMCB* are box
        ! means living only in the cloudy fraction, so the in-cloud amount is
        ! CB/FC; gases (NH3, HNO3, HCl) stay box-mean, assumed uniform. If the
        ! box holds no cloud-borne ions yet (cloud just formed, MAM activation
        ! not run), the interstitial set above is kept. HMSc is unchanged.
-       IF ( MAM_CldPH_CB() ) THEN
+       IF ( MAM_CldPH_CB() == 1 ) THEN
           CALL MAM_CB_Ions( State_Chm, I, J, L,                              &
                             cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa )
           IF ( cbSO4 + cbNH4 + cbNO3 + cbNa + cbCl + cbCa > 0.0_fp ) THEN
@@ -1388,8 +1399,33 @@ CONTAINS
              TNH3   = ( cbNH4 / FC + Spc(id_NH3 )%Conc(I,J,L) ) * CNVFAC
              CL     = ( cbCl  / FC + Spc(id_HCL )%Conc(I,J,L) ) * CNVFAC
              TNO3   = ( cbNO3 / FC + Spc(id_HNO3)%Conc(I,J,L) ) * CNVFAC
+             cbUsed = .TRUE.
           ENDIF
        ENDIF
+
+       ! FAB (devnotes 11.25.24): option 2 (env MAM_CLDPH_CB=2) = the STD
+       ! convention applied to the TOTAL MAM aerosol. STD has one tracer per
+       ! species, which already holds the in-cloud sulfate, so its "0.7 x SO4"
+       ! is 0.7 of interstitial + cloud-borne in MAM terms. The cloud-borne
+       ! ions, weighted 0.7 fine (modes 1-2) / 1.0 coarse (mode 3), are added
+       ! to the interstitial ones set above -> 0.7 x (int + CB) fine,
+       ! 1.0 x (int + CB) coarse. Grid means over in-cloud LWC as in STD,
+       ! no division by FC.
+       IF ( MAM_CldPH_CB() == 2 ) THEN
+          CALL MAM_CB_Ions( State_Chm, I, J, L,                              &
+                            cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa,           &
+                            wfine=0.7_fp )
+          SO4nss = SO4nss + 1.e+3_fp * cbSO4 / ( LWC * AVO ) ! mcl/cm3 -> mol/L
+          TNA    = TNA    + 1.e+3_fp * cbNa  / ( LWC * AVO )
+          TDCA   = TDCA   + 1.e+3_fp * cbCa  / ( LWC * AVO )
+          TNH3   = TNH3   + cbNH4 * CNVFAC
+          CL     = CL     + cbCl  * CNVFAC
+          TNO3   = TNO3   + cbNO3 * CNVFAC
+       ENDIF
+
+       ! FAB (devnotes 11.25.24): sensitivity factor on Ca2+ in the cloud-pH
+       ! solver only (env MAM_CLDPH_CAF, default 1; 4.4 = STD dust Ca+Mg load).
+       TDCA = TDCA * MAM_CldPH_CaFac()
 #endif
 
        ! Calculate cloud pH
@@ -1401,6 +1437,20 @@ CONTAINS
        State_Chm%pHCloud(I,J,L)    = -1.0_fp * log10(HPLUS)
        State_Chm%QLxpHCloud(I,J,L) = State_Chm%pHCloud(I,J,L)             &
             * State_Met%QL(I,J,L)
+
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.25.25): cloud-water uptake option (E3SM setsox with
+       ! mosaic_aqchem_optaa > 0). Store the in-cloud GAS-PHASE fraction of
+       ! the NH3, HNO3 and HCl totals at this cloud pH, with the Henry and
+       ! dissociation constants GET_HPLUS used (CldGasFrac). mam_driv moves
+       ! FC x (gas - frac x (gas + CB/FC)) between gas and the cloud-borne
+       ! NH4/NO3/Cl at its next call, so the CB pool reaches the equilibrium
+       ! this solver assumed. Option 1 only, i.e. when the CB ions were used.
+       IF ( cbUsed .AND. MAM_CldUptake() ) THEN
+          CALL CldGasFrac( PATM, TK, LWC, HPLUS, xgNH3, xgHNO3, xgHCl )
+          CALL MAM_Set_CldGasFrac( I, J, L, .TRUE., xgNH3, xgHNO3, xgHCl )
+       ENDIF
+#endif
 
 
        FeIII = 0.0_fp
@@ -2890,6 +2940,49 @@ CONTAINS
     KNH3p   = HPLUS * Hnh3_T * Ka1_T * pNH3 / Kw
 
   END FUNCTION kNH3
+!EOC
+#ifdef MOSAIC_SPECIES
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.25): in-cloud GAS-PHASE fractions of total NH3, HNO3
+! and HCl at [H+] = HPLUS, i.e. the xNH3 / xHNO3 / xCl factors of kNH3,
+! kHNO3 and kHCl (same constants, same T dependence, Kw_T as in GET_HPLUS).
+! KEEP IN SYNC with those functions. Used by the MAM cloud-water uptake.
+!------------------------------------------------------------------------------
+!BOC
+  SUBROUTINE CldGasFrac( P, T, LWC, HPLUS, xNH3, xHNO3, xHCl )
+    REAL(fp), INTENT(IN)  :: P, T, LWC, HPLUS
+    REAL(fp), INTENT(OUT) :: xNH3, xHNO3, xHCl
+    ! kNH3
+    REAL(fp), PARAMETER   :: Ka1 = 1.7e-5, Hnh3 = 60., Dhnh3 = 4200e+0_fp
+    REAL(fp), PARAMETER   :: DhrKa1 = -450.
+    ! GET_HPLUS
+    REAL(fp), PARAMETER   :: Kw = 1.0e-14_fp, DhrKw = -6710.e+0_fp
+    ! kHNO3
+    REAL(fp), PARAMETER   :: Kn1 = 15.4, Hhno3 = 2.1e5, Dhhno3 = 0.
+    REAL(fp), PARAMETER   :: DhrKn1 = 8700.
+    ! kHCl
+    REAL(fp), PARAMETER   :: Kcl = 1.74e+6_fp, Hcl = 1.5e+3_fp
+    REAL(fp), PARAMETER   :: Dhcl = 2.3e+3_fp, DhrKcl = 6900.e+0_fp
+    REAL(fp)              :: dT, Heff, RTL
+
+    dT  = ( 1.e+0_fp / T ) - ( 1.e+0_fp / 298.e+0_fp )
+    RTL = 0.08205e+0_fp * T * LWC
+
+    Heff  = Hnh3 * exp( Dhnh3 * dT )                                         &
+          * ( 1.e+0_fp + ( Ka1 * exp( DhrKa1 * dT ) * HPLUS )                 &
+                       / ( Kw  * exp( DhrKw  * dT ) ) )
+    xNH3  = 1.e+0_fp / ( 1.e+0_fp + Heff * RTL )
+
+    Heff  = Hhno3 * exp( Dhhno3 * dT )                                       &
+          * ( 1.e+0_fp + ( Kn1 * exp( DhrKn1 * dT ) / HPLUS ) )
+    xHNO3 = 1.e+0_fp / ( 1.e+0_fp + Heff * RTL )
+
+    Heff  = Hcl * exp( Dhcl * dT )                                           &
+          * ( 1.e+0_fp + ( Kcl * exp( DhrKcl * dT ) / HPLUS ) )
+    xHCl  = 1.e+0_fp / ( 1.e+0_fp + Heff * RTL )
+
+  END SUBROUTINE CldGasFrac
+#endif
 !EOC
 !------------------------------------------------------------------------------
 !                  GEOS-Chem Global Chemical Transport Model

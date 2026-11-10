@@ -139,6 +139,9 @@ INTEGER :: id_MAMBR1 = -1, id_MAMBR3 = -1, id_MAMI1 = -1, id_MAMI3 = -1
 INTEGER :: id_MAMCBBR1 = -1, id_MAMCBBR3 = -1, id_MAMCBI1 = -1, id_MAMCBI3 = -1
 INTEGER :: id_BrSALA_s = -1, id_BrSALC_s = -1, id_ISALA_s = -1, id_ISALC_s = -1
 LOGICAL :: lshadow_hal = .FALSE.
+! MAM q index of the passengers per mode (-1 = mode does not carry it), for
+! the GCMAM container fill (set in MAM_INIT)
+INTEGER :: lptr_br_gc(4) = -1, lptr_i_gc(4) = -1
 
 
     INTEGER:: loffset, lchnk
@@ -678,6 +681,12 @@ IF(1==1) THEN
 
         IF(lptr_mom_a_amode(m) > 0 .AND. State_Chm%GCMAM(m)%lmom ) State_Chm%GCMAM(m)%mom(I,J,L) =  &
                                physta%q(n,L,lptr_mom_a_amode(m))*State_Met%AIRDEN(I,J,L)
+
+        ! FAB (devnotes 11.27): halide passengers (diagnostics only)
+        IF(lptr_br_gc(m) > 0 .AND. State_Chm%GCMAM(m)%lbr ) State_Chm%GCMAM(m)%br(I,J,L) =    &
+                               physta%q(n,L,lptr_br_gc(m))*State_Met%AIRDEN(I,J,L)
+        IF(lptr_i_gc(m)  > 0 .AND. State_Chm%GCMAM(m)%li  ) State_Chm%GCMAM(m)%i(I,J,L)  =    &
+                               physta%q(n,L,lptr_i_gc(m))*State_Met%AIRDEN(I,J,L)
 
 ! optics
         State_Chm%GCMAM(m)%tauxar(I,J,L,:) = mamoptdiag(m)%tauxar(n,L,:)
@@ -1471,6 +1480,9 @@ END DO
  id_BrSALA_s = Ind_('BrSALA'  ) ; id_BrSALC_s = Ind_('BrSALC'  )
  id_ISALA_s  = Ind_('ISALA'   ) ; id_ISALC_s  = Ind_('ISALC'   )
  lshadow_hal = MAM_HalPassenger()
+ DO m = 1, MIN( ntot_amode, 4 )
+    lptr_br_gc(m) = Passenger_Ptr( m, 'bromide' ) ; lptr_i_gc(m) = Passenger_Ptr( m, 'iodide' )
+ END DO
  IF ( lshadow_hal .AND. ( id_MAMBR1 <= 0 .OR. id_MAMBR3 <= 0 .OR. id_MAMI1 <= 0 .OR. id_MAMI3 <= 0 ) ) &
    CALL endrun('MAM_INIT: mam_halide_passenger = 1 needs MAMBR1/3 and MAMI1/3 in the species database')
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP BrSALx/ISALx shadowed from MAM Br-/I- passengers (mam_halide_passenger, trop only) : ', lshadow_hal
@@ -2279,6 +2291,20 @@ USE Input_Opt_Mod,  ONLY : OptInput
                iSlot = State_Diag%Map_MamCLMass%id2slot(m)
                IF (iSlot > 0 .AND. State_Chm%GCMAM(m)%lcl) &
                    State_Diag%MamCLMass(I,J,L,iSlot) = State_Chm%GCMAM(m)%cl(I,J,L) * kgm3_to_ugm3
+           END DO
+      ENDIF
+      IF ( State_Diag%Archive_MamBRMass ) THEN   ! FAB 11.27
+           DO m = 1, size(State_Chm%GCMAM)
+               iSlot = State_Diag%Map_MamBRMass%id2slot(m)
+               IF (iSlot > 0 .AND. State_Chm%GCMAM(m)%lbr) &
+                   State_Diag%MamBRMass(I,J,L,iSlot) = State_Chm%GCMAM(m)%br(I,J,L) * kgm3_to_ugm3
+           END DO
+      ENDIF
+      IF ( State_Diag%Archive_MamIMass ) THEN    ! FAB 11.27
+           DO m = 1, size(State_Chm%GCMAM)
+               iSlot = State_Diag%Map_MamIMass%id2slot(m)
+               IF (iSlot > 0 .AND. State_Chm%GCMAM(m)%li) &
+                   State_Diag%MamIMass(I,J,L,iSlot) = State_Chm%GCMAM(m)%i(I,J,L) * kgm3_to_ugm3
            END DO
       ENDIF
       IF ( State_Diag%Archive_MamMOMMass ) THEN

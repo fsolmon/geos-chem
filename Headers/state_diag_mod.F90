@@ -553,6 +553,8 @@ LOGICAL                     :: Archive_MAM
      REAL(f4),           POINTER :: MamCAmass(:,:,:,:)
      REAL(f4),           POINTER :: MamCO3mass(:,:,:,:)
      REAL(f4),           POINTER :: MamCLmass(:,:,:,:)
+     REAL(f4),           POINTER :: MamBRmass(:,:,:,:)   !FAB 11.27 halide passengers
+     REAL(f4),           POINTER :: MamImass(:,:,:,:)
      REAL(f4),           POINTER :: MamMOMmass(:,:,:,:)
      REAL(f4),           POINTER :: MamWATmass(:,:,:,:)
      REAL(f4),           POINTER :: Mamwetrad(:,:,:,:)
@@ -574,6 +576,8 @@ LOGICAL                     :: Archive_MAM
      TYPE(DgnMap),       POINTER :: Map_MamCAmass
      TYPE(DgnMap),       POINTER :: Map_MamCO3mass
      TYPE(DgnMap),       POINTER :: Map_MamCLmass
+     TYPE(DgnMap),       POINTER :: Map_MamBRmass
+     TYPE(DgnMap),       POINTER :: Map_MamImass
      TYPE(DgnMap),       POINTER :: Map_MamMOMmass
      TYPE(DgnMap),       POINTER :: Map_MamWATmass
      TYPE(DgnMap),       POINTER :: Map_Mamwetrad
@@ -595,6 +599,8 @@ LOGICAL                     :: Archive_MAM
      LOGICAL                     :: Archive_MamCAmass
      LOGICAL                     :: Archive_MamCO3mass
      LOGICAL                     :: Archive_MamCLmass
+     LOGICAL                     :: Archive_MamBRmass
+     LOGICAL                     :: Archive_MamImass
      LOGICAL                     :: Archive_MamMOMmass
      LOGICAL                     :: Archive_MamWATmass
      LOGICAL                     :: Archive_Mamwetrad
@@ -2067,6 +2073,8 @@ CONTAINS
     State_Diag%MamCAmass                       => NULL()
     State_Diag%MamCO3mass                      => NULL()
     State_Diag%MamCLmass                       => NULL()
+    State_Diag%MamBRmass                       => NULL()
+    State_Diag%MamImass                        => NULL()
     State_Diag%MamMOMmass                      => NULL()
     State_Diag%MamWATmass                      => NULL()
     State_Diag%Mamwetrad                       => NULL()
@@ -2088,6 +2096,8 @@ CONTAINS
     State_Diag%Map_MamCAmass                   => NULL()
     State_Diag%Map_MamCO3mass                  => NULL()
     State_Diag%Map_MamCLmass                   => NULL()
+    State_Diag%Map_MamBRmass                   => NULL()
+    State_Diag%Map_MamImass                    => NULL()
     State_Diag%Map_MamMOMmass                  => NULL()
     State_Diag%Map_MamWATmass                  => NULL()
     State_Diag%Map_Mamwetrad                   => NULL()
@@ -2109,6 +2119,8 @@ CONTAINS
     State_Diag%Archive_MamCAmass               = .FALSE.
     State_Diag%Archive_MamCO3mass              = .FALSE.
     State_Diag%Archive_MamCLmass               = .FALSE.
+    State_Diag%Archive_MamBRmass               = .FALSE.
+    State_Diag%Archive_MamImass                = .FALSE.
     State_Diag%Archive_MamMOMmass              = .FALSE.
     State_Diag%Archive_MamWATmass              = .FALSE.
     State_Diag%Archive_Mamwetrad               = .FALSE.
@@ -8783,6 +8795,36 @@ CONTAINS
             diagFlag       = 'M',                                            &
             RC             = RC                                             )
 
+       diagID  = 'MamBRmass'
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamBRmass,                           &
+            archiveData    = State_Diag%Archive_MamBRmass,                   &
+            mapData        = State_Diag%Map_MamBRmass,                      &
+            diagId         = diagId,                                         &
+            diagFlag       = 'M',                                            &
+            RC             = RC                                             )
+
+       diagID  = 'MamImass'
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamImass,                           &
+            archiveData    = State_Diag%Archive_MamImass,                   &
+            mapData        = State_Diag%Map_MamImass,                      &
+            diagId         = diagId,                                         &
+            diagFlag       = 'M',                                            &
+            RC             = RC                                             )
+
       diagID  = 'MamMOMmass'
       CALL Init_and_Register(                                               &
            Input_Opt      = Input_Opt,                                      &
@@ -12818,6 +12860,8 @@ CONTAINS
                                  State_Diag%Archive_MamCAmass            .or. &
                                  State_Diag%Archive_MamCO3mass           .or. &
                                  State_Diag%Archive_MamCLmass            .or. &
+                                 State_Diag%Archive_MamBRmass            .or. &
+                                 State_Diag%Archive_MamImass             .or. &
                                  State_Diag%Archive_MamMOMmass           .or. &
                                  State_Diag%Archive_MamWATmass           .or. &
                                  State_Diag%Archive_Mamwetrad            .or. &
@@ -13942,6 +13986,18 @@ CONTAINS
     CALL Finalize( diagId   = 'MamCLmass',                               &
                    Ptr2Data = State_Diag%MamCLmass,                      &
             mapData  = State_Diag%Map_MamCLmass,                  &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+    CALL Finalize( diagId   = 'MamBRmass',                               &
+                   Ptr2Data = State_Diag%MamBRmass,                      &
+            mapData  = State_Diag%Map_MamBRmass,                  &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+    CALL Finalize( diagId   = 'MamImass',                                &
+                   Ptr2Data = State_Diag%MamImass,                       &
+            mapData  = State_Diag%Map_MamImass,                   &
                    RC       = RC                                            )
     IF ( RC /= GC_SUCCESS ) RETURN
 
@@ -16757,6 +16813,18 @@ IF ( RC /= GC_SUCCESS ) RETURN
 
    ELSE IF ( TRIM( Name_AllCaps ) == 'MAMCLMASS' ) THEN
        IF ( isDesc    ) Desc  = 'Mass of chloride aerosol'
+       IF ( isUnits   ) Units = 'ug m-3'
+       IF ( isRank    ) Rank  =  3
+       IF ( isTagged  ) TagId = 'MAMMODE'
+
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMBRMASS' ) THEN   !FAB 11.27
+       IF ( isDesc    ) Desc  = 'Mass of bromide aerosol (halide passenger, interstitial)'
+       IF ( isUnits   ) Units = 'ug m-3'
+       IF ( isRank    ) Rank  =  3
+       IF ( isTagged  ) TagId = 'MAMMODE'
+
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMIMASS' ) THEN    !FAB 11.27
+       IF ( isDesc    ) Desc  = 'Mass of iodide aerosol (halide passenger, interstitial)'
        IF ( isUnits   ) Units = 'ug m-3'
        IF ( isRank    ) Rank  =  3
        IF ( isTagged  ) TagId = 'MAMMODE'

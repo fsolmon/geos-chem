@@ -51,6 +51,8 @@ MODULE Mam_container_Mod
      REAL(fp), POINTER :: ca(:,:,:) ! mam  mass concentration
      REAL(fp), POINTER :: co3(:,:,:) ! mam  mass concentration
      REAL(fp), POINTER :: cl(:,:,:) ! mam  mass concentration
+     REAL(fp), POINTER :: br(:,:,:) => NULL() ! FAB 11.27 halide passengers
+     REAL(fp), POINTER :: i(:,:,:)  => NULL()
      REAL(fp), POINTER :: mom(:,:,:) ! mam  mass concentration
    
      REAL(fp), POINTER :: nu(:,:,:) ! mam number concentration
@@ -65,6 +67,7 @@ MODULE Mam_container_Mod
 
      LOGICAL           :: lso4, lbc, lpom, lsoa, lsslt, ldust
      LOGICAL           :: lnh4, lno3, lca, lco3, lcl, lmom
+     LOGICAL           :: lbr = .false., li = .false.   ! FAB 11.27
 
 
   END TYPE MAMContainer 
@@ -155,6 +158,7 @@ CONTAINS
      GCMAM(n)%lca = .false.
      GCMAM(n)%lco3 = .false.
      GCMAM(n)%lcl = .false.
+     GCMAM(n)%lbr = .false. ; GCMAM(n)%li = .false.   ! FAB 11.27
      GCMAM(n)%lmom = .false.
 
     ! modal geo dry radius number
@@ -399,6 +403,26 @@ CONTAINS
                 RETURN
               ENDIF
           end if
+          if (SpcLocData(s)%info%name(4:5) == 'BR') then 
+              GCMAM(n)%lbr = .true.
+              ALLOCATE( GCMAM(n)%br( NX, NY, NZ ), STAT=RC )
+              CALL GC_CheckVar( 'BR', 0, RC )
+              IF ( RC /= GC_SUCCESS ) THEN
+                errMsg = 'Error allocating array MAM !'
+                CALL GC_Error( errMsg, RC, thisLoc )
+                RETURN
+              ENDIF
+          end if
+          if (SpcLocData(s)%info%name(4:4) == 'I' .and. VERIFY(SpcLocData(s)%info%name(5:5),'123456789') == 0) then 
+              GCMAM(n)%li = .true.
+              ALLOCATE( GCMAM(n)%i( NX, NY, NZ ), STAT=RC )
+              CALL GC_CheckVar( 'I', 0, RC )
+              IF ( RC /= GC_SUCCESS ) THEN
+                errMsg = 'Error allocating array MAM !'
+                CALL GC_Error( errMsg, RC, thisLoc )
+                RETURN
+              ENDIF
+          end if
           if (SpcLocData(s)%info%name(4:6) == 'MOM') then 
               GCMAM(n)%lmom = .true.
               ALLOCATE( GCMAM(n)%mom( NX, NY, NZ ), STAT=RC )
@@ -605,6 +629,20 @@ CONTAINS
        CALL GC_CheckVar( 'MAM%cl', 2, RC )
        IF ( RC /= GC_SUCCESS ) RETURN
        GCMAM(n)%cl => NULL()
+     ENDIF
+
+     IF ( ASSOCIATED(GCMAM(n)%br ) ) THEN
+       DEALLOCATE( GCMAM(n)%br, STAT=RC )
+       CALL GC_CheckVar( 'MAM%br', 2, RC )
+       IF ( RC /= GC_SUCCESS ) RETURN
+       GCMAM(n)%br => NULL()
+     ENDIF
+
+     IF ( ASSOCIATED(GCMAM(n)%i ) ) THEN
+       DEALLOCATE( GCMAM(n)%i, STAT=RC )
+       CALL GC_CheckVar( 'MAM%i', 2, RC )
+       IF ( RC /= GC_SUCCESS ) RETURN
+       GCMAM(n)%i => NULL()
      ENDIF
 
      IF ( ASSOCIATED(GCMAM(n)%mom ) ) THEN

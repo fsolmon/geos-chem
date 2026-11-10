@@ -81,7 +81,13 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_Set_CldUptkDone, MAM_CldUptkDone
   PUBLIC :: MAM_CldSO4ByNum
   PUBLIC :: MAM_CBCycleTau
+  PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
   PUBLIC :: MAM_PhotAer
+  PUBLIC :: MAM_SSAlkShadow,  MAM_SSAlk
+  PUBLIC :: MAM_WashCoarseStd, MAM_WashSnow
+  PUBLIC :: MAM_RainoutArea
+  PUBLIC :: MAM_ActPhase
+  PUBLIC :: MAM_ActLogn,      MAM_Set_ActLnSg, MAM_ActFrac
   PUBLIC :: MAM_Access_Ready
 !
 ! !PRIVATE DATA:
@@ -127,6 +133,66 @@ MODULE Mam_Gc_Access_Mod
   ! FAB (devnotes 11.25.27): cloud-cycling time scale [h] for the cloud-borne
   ! pool at constant cloud fraction (namelist mam_cb_cycle_tau; <= 0 = off).
   REAL(fp), SAVE :: cbCycTau   = 0.0_fp
+  ! FAB (devnotes 11.25.31): in-cloud Cl- of the KPP cloud halogen paths from
+  ! the cloud-borne Cl- (MAMCBCL, CB/FC over the in-cloud LWC, as the cloud
+  ! pH of option 1) instead of the STD convention gas HCl + 0.7 x fine +
+  ! coarse interstitial Cl-. Namelist mam_cldchem_halide_cb; option 1 only.
+  LOGICAL,  SAVE :: cldHalCB   = .FALSE.
+  ! FAB (devnotes 11.25.28): KPP sea-salt alkalinity SALAAL/SALCAL and the
+  ! halogen acidity gate f_Alk_SSA/SSC taken from MOSAIC CaCO3 (sea-salt
+  ! share) instead of the emitted STD tracers. Namelist group &ssalk_input
+  ! (mam_ssalk_shadow, env MAM_SSALK). Needs the pseudo-Ca sea-salt emission
+  ! (HEMCO 5010 SSNamf 0.349 + 5012 SSCamf 0.0335, devnotes 11.25.20); the
+  ! two ratios are per mol emitted Na and must match those factors:
+  !   ssCaNa = (0.0335/40.08) / (0.349/22.99)                       = 0.0551
+  !   ssA0Na = 2 (Ca - SO4)/Na, SO4/Na = (0.077/96.06)/(0.349/22.99) = 0.0528
+  !          = 4.5e-3 eq/mol Na (= 0.069 eq/kg salt, the STD 0.07)
+  LOGICAL,  SAVE :: ssAlkShadow = .FALSE.
+  REAL(fp), SAVE :: ssCaNa      = 0.0551_fp
+  REAL(fp), SAVE :: ssA0Na      = 4.52e-3_fp
+  ! FAB (devnotes 11.25.29): washout of MAM interstitial aerosol, namelist
+  ! group &mamdep_input (env MAM_WASHCS / MAM_WASHSNOW override), default off:
+  !   mam_wash_coarse_std = 1  coarse mode uses the STD coarse-aerosol washout
+  !                            (WASHFRAC_COARSE_AEROSOL, rain and snow branches)
+  !                            instead of the APM size-resolved table
+  !   mam_wash_snow       = 1  other modes below 268 K: APM rain rate x the STD
+  !                            fine-aerosol snow/rain ratio (APM gives 0 there)
+  LOGICAL,  SAVE :: washCoarseStd = .FALSE.
+  LOGICAL,  SAVE :: washSnow      = .FALSE.
+  ! FAB (2026-10-15): precipitating area seen by MAM stratiform rainout,
+  ! &mamdep_input mam_rainout_area (env MAM_RAINAREA override):
+  !   0 = legacy: CB in-cloud fraction min(F'/CLDF,1), F' = STD Jacob (2000)
+  !       F' = Q/(K L), L = 1e-6, independent of CLDF (bit-for-bit pre-change)
+  !   1 = Luo-type: CB in-cloud fraction min(1, Q/(K CWC)),
+  !       CWC = Q dt + (QL+QI) rho_air 1e-3, K = 1e-4 + Q/CWC, i.e. the
+  !       met cloud fraction CLDF bounds the raining area (Luo et al. 2019).
+  !       NOT for production: without Luo's TKICE/KINC ice limits it removes
+  !       CB in ice cloud x10-100 too fast (C24 ut3, 2026-10-15)
+  !   2 = STD area (default): CB as legacy, plus interstitial rained out
+  !       over the part of F' outside the cloud, max(F'-CLDF,0)/(1-CLDF)
+  !   3 = option 1 with CWC floored at 1e-6 (the STD L): K <= STD K and the
+  !       in-cloud fraction <= STD F' (test, C24 ut10 2026-10-26)
+  INTEGER,  SAVE :: rainArea      = 2
+  ! FAB (2026-10-16): cloud fraction seen by MAM activation/evaporation
+  ! (MAM_ACTIVATE_EVAP), &mamdep_input mam_act_phase (env MAM_ACTPHASE):
+  !   0 = CLDF (default, bit-for-bit)
+  !   1 = liquid cloud only, CLDF x QL/(QL+QI) (T ramp 237-258 K if QL+QI~0):
+  !       CB = aerosol in droplets (E3SM: activation in liquid cloud); in
+  !       glaciating/ice cloud the CB is released (Bergeron). Meant with
+  !       mam_rainout_area = 1 (CB-only rainout at the Luo in-cloud rate).
+  !   2 = as 1 but with a Henning et al. (2004) mixed-phase cutoff: the
+  !       activating fraction of CLDF falls linearly from 1 (all liquid) to
+  !       0 at ice mass fraction QI/(QL+QI) = 0.2 (test, C24 ut10 2026-10-26)
+  INTEGER,  SAVE :: actPhase      = 0
+  ! FAB (2026-11-02): activated fraction used for MAM convective scavenging
+  ! (wetscav COMPUTE_F) and CB activation (MAM_ACTIVATE_EVAP),
+  ! &mamdep_input mam_act_lognormal (env MAM_ACTLOGN), see MAM_ActFrac:
+  !   0 = legacy ramp MIN(1,(Dgn/Dc)^3) on mass and number (default,
+  !       bit-for-bit)
+  !   1 = lognormal fraction of the mode above Dc: fm (mass) / fn (number),
+  !       E3SM-like (Abdul-Razzak & Ghan 2000 form at fixed S)
+  INTEGER,  SAVE :: actLogn       = 0
+  REAL(fp), SAVE :: actLnSg(4)    = 0.0_fp   ! ln(sigma_g) per mode (MAM_INIT)
   REAL(fp), SAVE, ALLOCATABLE :: cldGasFrac(:,:,:,:)
   LOGICAL,  SAVE, ALLOCATABLE :: cldUptkMask(:,:,:)
   LOGICAL, SAVE :: isReady    = .FALSE.
@@ -180,6 +246,8 @@ CONTAINS
     ! The environment variables MAM_CLDPH_CB / MAM_CLDPH_CAF / MAM_CLDUPTK
     ! still override the namelist (quick tests, older run dirs).
     CALL Read_CldChem_Nml()
+    CALL Read_SSAlk_Nml()
+    CALL Read_MamDep_Nml()
     BLOCK
       CHARACTER(LEN=16) :: EnvStr
       INTEGER           :: ios, iv
@@ -209,13 +277,48 @@ CONTAINS
          READ( EnvStr, *, IOSTAT=ios ) rv
          IF ( ios == 0 ) cbCycTau = rv
       ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_SSALK', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 ) ssAlkShadow = ( iv == 1 )
+      ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_WASHCS', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 ) washCoarseStd = ( iv == 1 )
+      ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_WASHSNOW', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 ) washSnow = ( iv == 1 )
+      ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_RAINAREA', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 3 ) rainArea = iv
+      ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_ACTPHASE', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 2 ) actPhase = iv
+      ENDIF
+      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_ACTLOGN', EnvStr, STATUS=ios )
+      IF ( ios == 0 ) THEN
+         READ( EnvStr, *, IOSTAT=ios ) iv
+         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 1 ) actLogn = iv
+      ENDIF
     END BLOCK
+    ! The alkalinity shadow needs MOSAIC Na, Ca and CO3 in modes 1-3
+    IF ( ANY( id_SSLT <= 0 ) .OR. ANY( id_CA <= 0 ) .OR.                      &
+         ANY( id_CO3 <= 0 ) ) ssAlkShadow = .FALSE.
     ! Options 1 and 2 need every CB ion they read
     IF ( ANY( id_CBSO4 <= 0 ) .OR. ANY( id_CBNH4 <= 0 ) .OR.                  &
          ANY( id_CBNO3 <= 0 ) .OR. ANY( id_CBSSLT <= 0 ) .OR.                 &
          ANY( id_CBCL  <= 0 ) ) cldPHMode = 0
     ! The uptake is defined on the option-1 convention (CB/FC in-cloud ions)
     IF ( cldPHMode /= 1 ) cldUptk = .FALSE.
+    ! So are the cloud-borne halides (11.25.31)
+    IF ( cldPHMode /= 1 .OR. ANY( id_CBCL <= 0 ) ) cldHalCB = .FALSE.
 
     isReady = .TRUE.
 
@@ -224,15 +327,17 @@ CONTAINS
     SUBROUTINE Read_CldChem_Nml()
       INTEGER  :: ios, iu
       INTEGER  :: mam_cldph_mode, mam_cldchem_uptake, mam_cldchem_so4_bynum
+      INTEGER  :: mam_cldchem_halide_cb
       REAL(fp) :: mam_cldph_caf, mam_cb_cycle_tau
       NAMELIST /cldchem_input/ mam_cldph_mode, mam_cldph_caf,               &
                                mam_cldchem_uptake, mam_cldchem_so4_bynum,    &
-                               mam_cb_cycle_tau
+                               mam_cb_cycle_tau, mam_cldchem_halide_cb
       mam_cldph_mode        = cldPHMode
       mam_cldph_caf         = cldPHCaFac
       mam_cldchem_uptake    = 0
       mam_cldchem_so4_bynum = 0
       mam_cb_cycle_tau      = 0.0_fp
+      mam_cldchem_halide_cb = 0
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
             IOSTAT=ios )
       IF ( ios /= 0 ) RETURN
@@ -245,7 +350,61 @@ CONTAINS
       cldUptk   = ( mam_cldchem_uptake    == 1 )
       cldSO4Num = ( mam_cldchem_so4_bynum == 1 )
       cbCycTau  = mam_cb_cycle_tau
+      cldHalCB  = ( mam_cldchem_halide_cb == 1 )
     END SUBROUTINE Read_CldChem_Nml
+
+    ! &ssalk_input: mam_ssalk_shadow = 0 | 1, mam_ssalk_ca_na, mam_ssalk_a0_na
+    ! (see ssAlkShadow). Own group, own OPEN: absent group = defaults.
+    SUBROUTINE Read_SSAlk_Nml()
+      INTEGER  :: ios, iu
+      INTEGER  :: mam_ssalk_shadow
+      REAL(fp) :: mam_ssalk_ca_na, mam_ssalk_a0_na
+      NAMELIST /ssalk_input/ mam_ssalk_shadow, mam_ssalk_ca_na, mam_ssalk_a0_na
+      mam_ssalk_shadow = 0
+      mam_ssalk_ca_na  = ssCaNa
+      mam_ssalk_a0_na  = ssA0Na
+      OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
+            IOSTAT=ios )
+      IF ( ios /= 0 ) RETURN
+      READ( iu, NML=ssalk_input, IOSTAT=ios )
+      CLOSE( iu )
+      IF ( ios /= 0 ) RETURN
+      ssAlkShadow = ( mam_ssalk_shadow == 1 )
+      IF ( mam_ssalk_ca_na > 0.0_fp ) ssCaNa = mam_ssalk_ca_na
+      IF ( mam_ssalk_a0_na > 0.0_fp ) ssA0Na = mam_ssalk_a0_na
+    END SUBROUTINE Read_SSAlk_Nml
+
+    ! &mamdep_input: mam_wash_coarse_std, mam_wash_snow (see washCoarseStd),
+    ! mam_rainout_area (see rainArea), mam_act_phase (see actPhase),
+    ! mam_act_lognormal (see actLogn).
+    ! Own group, own OPEN: absent group = defaults (washout off, area 2).
+    SUBROUTINE Read_MamDep_Nml()
+      INTEGER :: ios, iu
+      INTEGER :: mam_wash_coarse_std, mam_wash_snow, mam_rainout_area
+      INTEGER :: mam_act_phase, mam_act_lognormal
+      NAMELIST /mamdep_input/ mam_wash_coarse_std, mam_wash_snow,            &
+                              mam_rainout_area, mam_act_phase,               &
+                              mam_act_lognormal
+      mam_wash_coarse_std = 0
+      mam_wash_snow       = 0
+      mam_rainout_area    = rainArea
+      mam_act_phase       = actPhase
+      mam_act_lognormal   = actLogn
+      OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
+            IOSTAT=ios )
+      IF ( ios /= 0 ) RETURN
+      READ( iu, NML=mamdep_input, IOSTAT=ios )
+      CLOSE( iu )
+      IF ( ios /= 0 ) RETURN
+      washCoarseStd = ( mam_wash_coarse_std == 1 )
+      washSnow      = ( mam_wash_snow       == 1 )
+      IF ( mam_rainout_area >= 0 .AND. mam_rainout_area <= 3 )               &
+         rainArea   = mam_rainout_area
+      IF ( mam_act_phase >= 0 .AND. mam_act_phase <= 2 )                     &
+         actPhase   = mam_act_phase
+      IF ( mam_act_lognormal >= 0 .AND. mam_act_lognormal <= 1 )             &
+         actLogn    = mam_act_lognormal
+    END SUBROUTINE Read_MamDep_Nml
 
     SUBROUTINE CBIds( ion, ids )
       CHARACTER(LEN=*), INTENT(IN)  :: ion
@@ -573,6 +732,148 @@ CONTAINS
 ! and consumes them (MAM_Get_CldGasFrac) and records where it transferred
 ! (MAM_Set_CldUptkDone), for wetscav (MAM_CldUptkDone).
 !------------------------------------------------------------------------------
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.28): sea-salt alkalinity from MOSAIC carbonate.
+! MAM_SSAlkShadow: switch (namelist mam_ssalk_shadow, env MAM_SSALK).
+! MAM_SSAlk: for grp = 1 (fine, modes 1-2) or 2 (coarse, mode 3) returns
+!   alk  = 2 CO3 x share   [equivalents, in Conc units x 1 eq/ion]
+!   falk = alk / (ssA0Na x Na), in [0,1]: fraction of the emitted sea-salt
+!          alkalinity still present, the MAM analogue of STD SALAAL/SALA
+! CO3 is MOSAIC CaCO3 (form_caco3: leftover Ca after all anions), shared by
+! dust and sea-salt Ca in one internally mixed mode; share = sea-salt Ca
+! (ssCaNa x Na, Na conserved) / total Ca, i.e. carbonate apportioned by Ca
+! source (both are titrated together by MOSAIC). Pure, thread-safe.
+!------------------------------------------------------------------------------
+  ! FAB (devnotes 11.25.29): washout switches for MAM interstitial aerosol
+  FUNCTION MAM_WashCoarseStd() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = washCoarseStd
+  END FUNCTION MAM_WashCoarseStd
+
+  FUNCTION MAM_WashSnow() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = washSnow
+  END FUNCTION MAM_WashSnow
+
+  ! FAB (2026-10-15): stratiform rainout area option (see rainArea)
+  FUNCTION MAM_RainoutArea() RESULT( opt )
+    INTEGER :: opt
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    opt = rainArea
+  END FUNCTION MAM_RainoutArea
+
+  ! FAB (2026-10-16): activation cloud-fraction option (see actPhase)
+  FUNCTION MAM_ActPhase() RESULT( opt )
+    INTEGER :: opt
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    opt = actPhase
+  END FUNCTION MAM_ActPhase
+
+  ! FAB (2026-11-02): activated-fraction option (see actLogn)
+  FUNCTION MAM_ActLogn() RESULT( opt )
+    INTEGER :: opt
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    opt = actLogn
+  END FUNCTION MAM_ActLogn
+
+  ! FAB (2026-11-02): ln(sigma_g) of the MAM modes, set in MAM_INIT from
+  ! alnsg_amode (modal_aero_data is not visible from Headers/)
+  SUBROUTINE MAM_Set_ActLnSg( lnsg )
+    REAL(fp), INTENT(IN) :: lnsg(:)
+    INTEGER              :: n
+    n = MIN( SIZE( lnsg ), SIZE( actLnSg ) )
+    actLnSg(1:n) = lnsg(1:n)
+  END SUBROUTINE MAM_Set_ActLnSg
+
+  ! FAB (2026-11-02): kappa-Koehler activated fraction of mode m at fixed
+  ! supersaturation, Ss2 = (ln S)^2, A3_x4 = 4 A^3 [m3], rn = number-median
+  ! dry radius [m]. Critical dry diameter Dc^3 = 4A^3 / (27 kappa (ln S)^2).
+  !   actLogn 0: legacy ramp MIN(1, (Dgn/Dc)^3), same for mass and number
+  !   actLogn 1: lognormal fraction above Dc,
+  !     fn = 0.5 erfc( ln(Dc/Dgn) / (sqrt2 ln sg) )
+  !     fm = 0.5 erfc( ln(Dc/Dgn) / (sqrt2 ln sg) - 3 ln sg / sqrt2 )
+  FUNCTION MAM_ActFrac( m, kappa, rn, Ss2, A3_x4, isNum ) RESULT( f )
+    INTEGER,  INTENT(IN) :: m
+    REAL(fp), INTENT(IN) :: kappa, rn, Ss2, A3_x4
+    LOGICAL,  INTENT(IN) :: isNum
+    REAL(fp)             :: f
+    REAL(fp)             :: lnsg, Dgn, Dc, x
+
+    IF ( actLogn == 0 .OR. m < 1 .OR. m > SIZE( actLnSg ) ) THEN
+       f = MIN( 1.0_fp, kappa * 27.0_fp * ( 2.0_fp * rn )**3 * Ss2 / A3_x4 )
+       RETURN
+    ENDIF
+    lnsg = actLnSg(m)
+    Dgn  = 2.0_fp * rn
+    IF ( kappa <= 0.0_fp .OR. Dgn <= 0.0_fp ) THEN
+       f = 0.0_fp
+       RETURN
+    ENDIF
+    Dc = ( A3_x4 / ( 27.0_fp * kappa * Ss2 ) )**( 1.0_fp / 3.0_fp )
+    IF ( lnsg <= 0.0_fp ) THEN
+       f = MERGE( 1.0_fp, 0.0_fp, Dgn >= Dc )
+       RETURN
+    ENDIF
+    x = LOG( Dc / Dgn ) / ( SQRT( 2.0_fp ) * lnsg )
+    IF ( .NOT. isNum ) x = x - 3.0_fp * lnsg / SQRT( 2.0_fp )
+    f = 0.5_fp * ERFC( x )
+  END FUNCTION MAM_ActFrac
+
+  ! FAB (devnotes 11.25.31): cloud-borne halides switch and the cloud-borne
+  ! Cl- per size group (box means, Conc units), fine = modes 1-2, coarse = 3
+  FUNCTION MAM_CldHalCB() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = cldHalCB
+  END FUNCTION MAM_CldHalCB
+
+  FUNCTION MAM_CBCl_Fine( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CBCL(1:2), I, J, L )
+  END FUNCTION MAM_CBCl_Fine
+
+  FUNCTION MAM_CBCl_Coarse( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CBCL(3:3), I, J, L )
+  END FUNCTION MAM_CBCl_Coarse
+
+  FUNCTION MAM_SSAlkShadow() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = ssAlkShadow
+  END FUNCTION MAM_SSAlkShadow
+
+  SUBROUTINE MAM_SSAlk( State_Chm, I, J, L, grp, alk, falk )
+    TYPE(ChmState), INTENT(IN)  :: State_Chm
+    INTEGER,        INTENT(IN)  :: I, J, L, grp
+    REAL(fp),       INTENT(OUT) :: alk, falk
+    INTEGER                     :: m1, m2
+    REAL(fp)                    :: na, ca, co3, share
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    alk  = 0.0_fp
+    falk = 0.0_fp
+    IF ( grp == 1 ) THEN
+       m1 = 1 ; m2 = 2
+    ELSE
+       m1 = 3 ; m2 = 3
+    ENDIF
+    na  = SumPos( State_Chm, id_SSLT(m1:m2), I, J, L )
+    ca  = SumPos( State_Chm, id_CA  (m1:m2), I, J, L )
+    co3 = SumPos( State_Chm, id_CO3 (m1:m2), I, J, L )
+    IF ( na <= 0.0_fp .OR. ca <= 0.0_fp .OR. co3 <= 0.0_fp ) RETURN
+    share = MIN( ssCaNa * na / ca, 1.0_fp )
+    alk   = 2.0_fp * co3 * share
+    falk  = MIN( alk / ( ssA0Na * na ), 1.0_fp )
+  END SUBROUTINE MAM_SSAlk
+
   FUNCTION MAM_CBCycleTau() RESULT( tau )
     REAL(fp) :: tau
     IF ( .NOT. isReady ) CALL MAM_Init_Access()

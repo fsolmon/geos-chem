@@ -154,6 +154,7 @@ CONTAINS
     USE MAM_DRIV_MOD,                ONLY : PSO4SS_RATE  !FAB Step 2b
     USE MAM_DRIV_MOD,                ONLY : MAM_KPP_Shadow_In   !FAB Step 3
     USE MAM_DRIV_MOD,                ONLY : MAM_KPP_Shadow_Out  !FAB Step 3
+    USE MAM_DRIV_MOD,                ONLY : MAM_KPP_Shadow_Started  !FAB 11.25.30
 #endif
 
 
@@ -1605,6 +1606,12 @@ CONTAINS
     ENDDO
     ENDDO
     !$OMP END PARALLEL DO
+
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM )
+    ! FAB (devnotes 11.25.30): first chemistry step done -> STD NIT/NITs found
+    ! in tropospheric boxes from now on are stratospheric N (mam_driv_mod)
+    CALL MAM_KPP_Shadow_Started()
+#endif
     !=======================================================================
     ! Return gracefully if integration failed 2x anywhere
     ! (as we cannot break out of a parallel DO loop!)

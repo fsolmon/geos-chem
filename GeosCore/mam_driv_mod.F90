@@ -31,7 +31,8 @@ PRIVATE
 
 PUBLIC :: MAM_DRIV, MAM_INIT, MAM_APPLY_RAINOUT_EFF, MAM_OPT_to_RRTMG, MAM_ACTIVATE_EVAP, &
           MAM_OPT_to_PHOTOL, MAM_to_HETRATES,                                          &
-          MAM_KPP_Shadow_In, MAM_KPP_Shadow_Out   !FAB Step 3
+          MAM_KPP_Shadow_In, MAM_KPP_Shadow_Out,  &  !FAB Step 3
+          MAM_KPP_Shadow_Started                     !FAB 11.25.30
 
 ! !REMARKS:
 !  The MAM model was designed and developed for implementation into GEOS-Chem
@@ -120,8 +121,17 @@ INTEGER nmamgc ! number of GC advected MAM tracers
 ! stratosphere STD NIT is the UCX NAT/PSC nitrate reservoir (ucx_mod.F90).
 INTEGER :: id_MAMCL1  = -1, id_MAMCL2  = -1, id_MAMCL3  = -1
 INTEGER :: id_MAMNO31 = -1, id_MAMNO32 = -1, id_MAMNO33 = -1
+! FAB (devnotes 11.25.31): cloud-borne Cl-, which shares the KPP SALACL/SALCCL
+! loss when the cloud halides read the cloud-borne pool (mam_cldchem_halide_cb)
+INTEGER :: id_MAMCBCL1 = -1, id_MAMCBCL2 = -1, id_MAMCBCL3 = -1
 LOGICAL :: lshadow_cl  = .FALSE.
 LOGICAL :: lshadow_no3 = .FALSE.
+! FAB (devnotes 11.25.30): GC indices of the shadowed STD tracers and of the
+! gases that receive stratospheric NIT/NITs entering the troposphere.
+! shadowStarted = F until the first chemistry step has completed (the restart
+! STD tracers are real STD values already used by the MAM cold start).
+INTEGER :: id_NIT_s = -1, id_NITs_s = -1, id_SALACL_s = -1, id_SALCCL_s = -1
+LOGICAL :: shadowStarted = .FALSE.
 
 
     INTEGER:: loffset, lchnk
@@ -1093,6 +1103,11 @@ END IF
 !
 !  On the first call (is_firstcall = .TRUE.) only the CLDF snapshot is stored;
 !  no transfer is performed to avoid a cold-start spike.
+!
+!  PHASE (FAB 2026-10-16, mam_act_phase / env MAM_ACTPHASE = 1): CLDF above
+!    is replaced by the liquid cloud fraction CLDF x QL/(QL+QI) (T ramp
+!    237-258 K where QL+QI ~ 0), so CB follows droplets only (E3SM); a
+!    glaciating cloud releases its CB (Bergeron). Default 0 = CLDF.
 !------------------------------------------------------------------------------
 SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcall )
 
@@ -1101,6 +1116,8 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     USE State_Chm_Mod,  ONLY : ChmState
     USE Species_Mod,    ONLY : SpcConc
     USE Mam_Gc_Access_Mod, ONLY : MAM_CBCycleTau   ! FAB 11.25.27
+    USE Mam_Gc_Access_Mod, ONLY : MAM_ActPhase     ! FAB 2026-10-16
+    USE Mam_Gc_Access_Mod, ONLY : MAM_ActFrac      ! FAB 2026-11-02
 
     TYPE(GrdState), INTENT(IN)    :: State_Grid
     TYPE(MetState), INTENT(IN)    :: State_Met
@@ -1117,10 +1134,23 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     INTEGER  :: I, J, L, s, s_cb, m
     REAL(fp) :: CF, CF_prev, dCF, f_act, delta
     REAL(fp) :: tau, rcyc, d_ev, d_ac
+    LOGICAL  :: liqOnly
+
+    liqOnly = ( MAM_ActPhase() >= 1 )
 
     ! On first call: snapshot CLDF and return without any transfer.
     IF (is_firstcall) THEN
-      CLDF_prev(:,:,:) = State_Met%CLDF(:,:,:)
+      IF ( liqOnly ) THEN
+        DO L = 1, State_Grid%NZ
+        DO J = 1, State_Grid%NY
+        DO I = 1, State_Grid%NX
+          CLDF_prev(I,J,L) = Cf_Act( I, J, L )
+        END DO
+        END DO
+        END DO
+      ELSE
+        CLDF_prev(:,:,:) = State_Met%CLDF(:,:,:)
+      END IF
       RETURN
     END IF
 
@@ -1133,7 +1163,11 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     DO J = 1, State_Grid%NY
     DO I = 1, State_Grid%NX
 
-      CF      = State_Met%CLDF(I,J,L)
+      IF ( liqOnly ) THEN
+        CF    = Cf_Act( I, J, L )
+      ELSE
+        CF    = State_Met%CLDF(I,J,L)
+      END IF
       CF_prev = CLDF_prev(I,J,L)
       dCF     = CF - CF_prev
 
@@ -1162,11 +1196,9 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
           s_cb = cb_partner(s)
           IF (s_cb < 0) CYCLE
           m = mamgc(s)%modId
-          f_act = MIN(1.0_fp,                                               &
-                      State_Chm%GCMAM(m)%hygro(I,J,L)                     &
-                      * 27.0_fp                                             &
-                      * (2.0_fp * State_Chm%GCMAM(m)%nudryrad(I,J,L))**3  &
-                      * Ss2_s / A3_x4 )
+          f_act = MAM_ActFrac( m, State_Chm%GCMAM(m)%hygro(I,J,L),           &
+                             State_Chm%GCMAM(m)%nudryrad(I,J,L),        &
+                             Ss2_s, A3_x4, mamgc(s)%isnum )
           d_ev = rcyc * MAX(Spc(mamgc(s_cb)%gcind)%Conc(I,J,L), 0.0_fp)
           d_ac = f_act * MAX(Spc(mamgc(s)%gcind)%Conc(I,J,L), 0.0_fp) * rcyc * CF
           Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) = Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) - d_ev + d_ac
@@ -1186,11 +1218,9 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
         IF (dCF > 0.0_fp) THEN
           ! Activation: f_act fraction of interstitial in the newly clouded
           ! volume dCF transfers to CB.
-          f_act = MIN(1.0_fp,                                               &
-                      State_Chm%GCMAM(m)%hygro(I,J,L)                     &
-                      * 27.0_fp                                             &
-                      * (2.0_fp * State_Chm%GCMAM(m)%nudryrad(I,J,L))**3  &
-                      * Ss2_s / A3_x4 )
+          f_act = MAM_ActFrac( m, State_Chm%GCMAM(m)%hygro(I,J,L),           &
+                             State_Chm%GCMAM(m)%nudryrad(I,J,L),        &
+                             Ss2_s, A3_x4, mamgc(s)%isnum )
           delta = f_act * MAX(Spc(mamgc(s)%gcind)%Conc(I,J,L), 0.0_fp) * dCF
           Spc(mamgc(s)%gcind)%Conc(I,J,L)    = Spc(mamgc(s)%gcind)%Conc(I,J,L)    - delta
           Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) = Spc(mamgc(s_cb)%gcind)%Conc(I,J,L) + delta
@@ -1210,6 +1240,27 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     END DO
     END DO
     END DO
+
+CONTAINS
+
+    ! Liquid cloud fraction CLDF x QL/(QL+QI); T ramp where no condensate.
+    ! MAM_ActPhase() == 2: Henning et al. (2004) cutoff instead, CLDF x
+    ! max(0, 1 - fi/0.2) with ice mass fraction fi = 1 - fl
+    FUNCTION Cf_Act( II, JJ, LL ) RESULT( cfl )
+      INTEGER, INTENT(IN) :: II, JJ, LL
+      REAL(fp), PARAMETER :: fi_max = 0.2_fp
+      REAL(fp)            :: cfl, ql, qi, fl
+      ql = MAX( State_Met%QL(II,JJ,LL), 0.0_fp )
+      qi = MAX( State_Met%QI(II,JJ,LL), 0.0_fp )
+      IF ( ql + qi > 1.0e-12_fp ) THEN
+        fl = ql / ( ql + qi )
+      ELSE
+        fl = MIN( 1.0_fp, MAX( 0.0_fp,                                      &
+                  ( State_Met%T(II,JJ,LL) - 237.0_fp ) / 21.0_fp ) )
+      END IF
+      IF ( MAM_ActPhase() == 2 ) fl = MAX( 0.0_fp, 1.0_fp - ( 1.0_fp - fl ) / fi_max )
+      cfl = State_Met%CLDF(II,JJ,LL) * fl
+    END FUNCTION Cf_Act
 
 END SUBROUTINE MAM_ACTIVATE_EVAP
 
@@ -1242,7 +1293,11 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
     USE mam_opt, only: mam_init_opt
     USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access, MAM_CldPH_CB, MAM_CldPH_CaFac, &  ! FAB Step 5, 11.25.23
                                   MAM_CldUptake, MAM_Init_CldUptake,                  & ! FAB 11.25.25
-                                  MAM_CldSO4ByNum, MAM_CBCycleTau                       ! FAB 11.25.26-27
+                                  MAM_CldSO4ByNum, MAM_CBCycleTau, MAM_SSAlkShadow,  &  ! FAB 11.25.26-28
+                                  MAM_WashCoarseStd, MAM_WashSnow,                    & ! FAB 11.25.29
+                                  MAM_CldHalCB,                                       & ! FAB 11.25.31
+                                  MAM_Set_ActLnSg, MAM_ActLogn                          ! FAB 2026-11-02
+    USE modal_aero_data, only: alnsg_amode   ! FAB 2026-11-02
     ! !INPUT PARAMETERS:
 !
     TYPE(OptInput), INTENT(IN)    :: Input_Opt   ! Input Options object
@@ -1393,6 +1448,9 @@ END DO
  id_MAMNO31 = Ind_('MAMNO31') ; id_MAMNO32 = Ind_('MAMNO32') ; id_MAMNO33 = Ind_('MAMNO33')
  lshadow_cl  = ( id_MAMCL1  > 0 .AND. id_MAMCL3  > 0 )
  lshadow_no3 = ( id_MAMNO31 > 0 .AND. id_MAMNO33 > 0 )
+ id_NIT_s    = Ind_('NIT'   ) ; id_NITs_s   = Ind_('NITs'  )
+ id_SALACL_s = Ind_('SALACL') ; id_SALCCL_s = Ind_('SALCCL')
+ id_MAMCBCL1 = Ind_('MAMCBCL1') ; id_MAMCBCL2 = Ind_('MAMCBCL2') ; id_MAMCBCL3 = Ind_('MAMCBCL3')
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALACL/SALCCL shadowed from MAM Cl- (trop only) : ', lshadow_cl
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP NIT/NITs shadowed from MAM NO3- (trop only) : ', lshadow_no3
 
@@ -1406,6 +1464,13 @@ END DO
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-water NH3/HNO3/HCl uptake into CB (mam_cldchem_uptake) : ', MAM_CldUptake()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: aqueous SO4 split over CB modes by number (mam_cldchem_so4_bynum) : ', MAM_CldSO4ByNum()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: CB cloud-cycling time scale [h] (mam_cb_cycle_tau, <=0 off) : ', MAM_CBCycleTau()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP in-cloud Cl- from cloud-borne Cl- (mam_cldchem_halide_cb, trop only) : ', MAM_CldHalCB()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALAAL/SALCAL + halogen gate from MOSAIC CaCO3 (mam_ssalk_shadow, trop only) : ', MAM_SSAlkShadow()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout coarse mode = STD coarse formula (mam_wash_coarse_std) : ', MAM_WashCoarseStd()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout below 268 K = APM rain x STD fine snow/rain ratio (mam_wash_snow) : ', MAM_WashSnow()
+ CALL MAM_Set_ActLnSg( REAL( alnsg_amode(1:ntot_amode), fp ) )
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: activated fraction conv/CB (mam_act_lognormal, 0 ramp, 1 lognormal fm/fn) : ', MAM_ActLogn(), &
+                              ' ln(sg) ', REAL( alnsg_amode(1:ntot_amode), fp )
 
 END SUBROUTINE MAM_INIT
 
@@ -1440,15 +1505,20 @@ END SUBROUTINE MAM_INIT
 !------------------------------------------------------------------------------
 SUBROUTINE MAM_KPP_Shadow_In( I, J, L, State_Chm, State_Met )
 
-    USE gckpp_Global,     ONLY : C
+    USE gckpp_Global,     ONLY : C, MW
     USE gckpp_Parameters, ONLY : ind_SALACL, ind_SALCCL
     USE gckpp_Parameters, ONLY : ind_NIT,    ind_NITs
+    USE gckpp_Parameters, ONLY : ind_SALAAL, ind_SALCAL
+    USE gckpp_Parameters, ONLY : ind_HNO3                     ! FAB 11.25.30
     USE State_Chm_Mod,    ONLY : ChmState
     USE State_Met_Mod,    ONLY : MetState
+    USE Mam_Gc_Access_Mod, ONLY : MAM_SSAlkShadow, MAM_SSAlk   ! FAB 11.25.28
 
     INTEGER,        INTENT(IN) :: I, J, L
     TYPE(ChmState), INTENT(IN) :: State_Chm
     TYPE(MetState), INTENT(IN) :: State_Met
+
+    REAL(fp) :: alk, falk
 
     ! FAB (MAM-decouple-std, strat gate): chloride also troposphere only, same
     ! boxes as the MOSAIC gate in MAM_DRIV (InStratMeso = .not. InTroposphere,
@@ -1461,8 +1531,35 @@ SUBROUTINE MAM_KPP_Shadow_In( I, J, L, State_Chm, State_Met )
 
     ! Step 3b: nitrate, troposphere only (same gate as MAM_KPP_Shadow_Out)
     IF ( lshadow_no3 .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       ! FAB (devnotes 11.25.30, register #22/#37): the STD NIT/NITs left in a
+       ! tropospheric box are zeroed after every chemistry step (Shadow_Out),
+       ! and no STD NIT/NITs is emitted under MAM, so whatever is found here
+       ! came from the stratosphere (UCX NAT advected down, or the box was
+       ! stratospheric last step). Give that nitrogen to HNO3 before the
+       ! shadow overwrites it (was a one-way N sink). Skipped at the first
+       ! step: restart NIT/NITs are STD values already put into MAM by the
+       ! cold start.
+       IF ( shadowStarted ) THEN
+          C(ind_HNO3) = C(ind_HNO3) + REAL( Pos( id_NIT_s ) + Pos( id_NITs_s ), &
+                                            kind=KIND(C) )
+       ENDIF
        C(ind_NIT)  = REAL( Pos( id_MAMNO31 ) + Pos( id_MAMNO32 ), kind=KIND(C) )
        C(ind_NITs) = REAL( Pos( id_MAMNO33 ),                     kind=KIND(C) )
+    ENDIF
+
+    ! FAB (devnotes 11.25.28): sea-salt alkalinity SALAAL/SALCAL from MOSAIC
+    ! CaCO3 (sea-salt share, MAM_SSAlk), troposphere only. C is set in STD
+    ! tracer units so that fullchem_ConvertAlkToEquiv (x MW x 7e-5) yields
+    ! exactly the MAM equivalents. The only KPP sink is K_MT(1,4) (SO2 + O3);
+    ! the SO4 it makes goes to MAM through PSO4SS_RATE (-dSALAAL/2), and
+    ! MOSAIC then titrates the CaCO3 by itself (ion balance at the next
+    ! call), so nothing is returned in MAM_KPP_Shadow_Out. The copy-back
+    ! leaves the post-KPP shadow in the STD SALAAL/SALCAL tracers.
+    IF ( MAM_SSAlkShadow() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       CALL MAM_SSAlk( State_Chm, I, J, L, 1, alk, falk )
+       C(ind_SALAAL) = REAL( alk / ( MW(ind_SALAAL) * 7.0e-5_fp ), kind=KIND(C) )
+       CALL MAM_SSAlk( State_Chm, I, J, L, 2, alk, falk )
+       C(ind_SALCAL) = REAL( alk / ( MW(ind_SALCAL) * 7.0e-5_fp ), kind=KIND(C) )
     ENDIF
 
 CONTAINS
@@ -1504,6 +1601,7 @@ SUBROUTINE MAM_KPP_Shadow_Out( I, J, L, State_Chm, State_Met, C_before )
     USE gckpp_Parameters, ONLY : ind_NIT,    ind_NITs
     USE State_Chm_Mod,    ONLY : ChmState
     USE State_Met_Mod,    ONLY : MetState
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CldHalCB   ! FAB 11.25.31
 
     INTEGER,        INTENT(IN)    :: I, J, L
     TYPE(ChmState), INTENT(INOUT) :: State_Chm
@@ -1513,10 +1611,24 @@ SUBROUTINE MAM_KPP_Shadow_Out( I, J, L, State_Chm, State_Met, C_before )
     ! FAB (MAM-decouple-std, strat gate): troposphere only, same gate as
     ! MAM_KPP_Shadow_In
     IF ( lshadow_cl .AND. State_Met%InTroposphere(I,J,L) ) THEN
-       CALL Shadow_Distribute( I, J, L, State_Chm, (/ id_MAMCL1, id_MAMCL2 /), &
-                               REAL( C(ind_SALACL) - C_before(ind_SALACL), fp ) )
-       CALL Shadow_Distribute( I, J, L, State_Chm, (/ id_MAMCL3 /),            &
-                               REAL( C(ind_SALCCL) - C_before(ind_SALCCL), fp ) )
+       IF ( MAM_CldHalCB() ) THEN
+          ! FAB (devnotes 11.25.31): the in-cloud halogen paths read the cloud-
+          ! borne Cl-, but KPP takes their loss (with the clear-sky one) from
+          ! the interstitial shadow. The change is shared over interstitial +
+          ! cloud-borne Cl- in proportion to the pre-KPP amounts (no path split
+          ! is available after KPP; a loss cannot drive a pool negative).
+          CALL Shadow_Distribute( I, J, L, State_Chm,                        &
+                  (/ id_MAMCL1, id_MAMCL2, id_MAMCBCL1, id_MAMCBCL2 /),      &
+                  REAL( C(ind_SALACL) - C_before(ind_SALACL), fp ) )
+          CALL Shadow_Distribute( I, J, L, State_Chm,                        &
+                  (/ id_MAMCL3, id_MAMCBCL3 /),                              &
+                  REAL( C(ind_SALCCL) - C_before(ind_SALCCL), fp ) )
+       ELSE
+          CALL Shadow_Distribute( I, J, L, State_Chm, (/ id_MAMCL1, id_MAMCL2 /), &
+                                  REAL( C(ind_SALACL) - C_before(ind_SALACL), fp ) )
+          CALL Shadow_Distribute( I, J, L, State_Chm, (/ id_MAMCL3 /),            &
+                                  REAL( C(ind_SALCCL) - C_before(ind_SALCCL), fp ) )
+       ENDIF
     ENDIF
 
     ! Step 3b: nitrate, troposphere only (same gate as MAM_KPP_Shadow_In)
@@ -1527,7 +1639,34 @@ SUBROUTINE MAM_KPP_Shadow_Out( I, J, L, State_Chm, State_Met, C_before )
                                REAL( C(ind_NITs) - C_before(ind_NITs), fp ) )
     ENDIF
 
+    ! FAB (devnotes 11.25.30, register #37): the copy-back has left the
+    ! post-KPP shadow values in the STD tracers NIT/NITs/SALACL/SALCCL. They
+    ! are advected tracers: kept, they leave the troposphere (advection, or a
+    ! box turning stratospheric at a moving tropopause), where UCX adds NIT to
+    ! HNO3 (CALC_STRAT_AER), KPP photolyses NITs and the halogen chemistry
+    ! reads SALACL/SALCCL, while MAM still holds the same N/Cl -> duplication
+    ! (Antarctic winter HNO3 x17-24 at the tropopause in C48 cc1h). The copies
+    ! now exist only inside the KPP window: zero them here. Same gates as the
+    ! deltas above, so stratospheric (UCX) values are untouched.
+    IF ( lshadow_no3 .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       IF ( id_NIT_s  > 0 ) State_Chm%Species(id_NIT_s )%Conc(I,J,L) = 0.0_fp
+       IF ( id_NITs_s > 0 ) State_Chm%Species(id_NITs_s)%Conc(I,J,L) = 0.0_fp
+    ENDIF
+    IF ( lshadow_cl .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       IF ( id_SALACL_s > 0 ) State_Chm%Species(id_SALACL_s)%Conc(I,J,L) = 0.0_fp
+       IF ( id_SALCCL_s > 0 ) State_Chm%Species(id_SALCCL_s)%Conc(I,J,L) = 0.0_fp
+    ENDIF
+
 END SUBROUTINE MAM_KPP_Shadow_Out
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.30): called by fullchem_mod after the chemistry grid loop;
+! from the next step on, STD NIT/NITs found in tropospheric boxes are
+! stratospheric nitrogen and go to HNO3 (MAM_KPP_Shadow_In).
+!------------------------------------------------------------------------------
+SUBROUTINE MAM_KPP_Shadow_Started()
+    shadowStarted = .TRUE.
+END SUBROUTINE MAM_KPP_Shadow_Started
 
 !------------------------------------------------------------------------------
 ! FAB (MAM-decouple-std, Step 3): add delta [molec/cm3] to the MAM tracers
@@ -1603,6 +1742,7 @@ END SUBROUTINE Shadow_Distribute
     USE State_Grid_Mod,     ONLY : GrdState
     USE State_Met_Mod,      ONLY : MetState
     USE TIME_MOD,           ONLY : GET_TS_CHEM
+    USE modal_aero_data,    ONLY : alnsg_amode   ! FAB 11.25.29
 
     IMPLICIT NONE
 !
@@ -1761,7 +1901,12 @@ END SUBROUTINE Shadow_Distribute
              VISC = 1.458d-6 * (TEMP)**(1.5d0) / ( TEMP + 110.4d0 )
 
              ! Settling velocity [m/s]
-             VTS(L) = CONST * SLIP / VISC
+             ! FAB (devnotes 11.25.29): x exp(2 ln^2 sigma), the lognormal
+             ! dispersion factor (E3SM modal_aero_depvel_part): DP is the
+             ! moment median (number or volume), but the moment-weighted
+             ! mean of D^2 is DP^2 exp(2 ln^2 sigma) (x2.0 at sigma 1.8).
+             VTS(L) = CONST * SLIP / VISC                                     &
+                    * EXP( 2.0_fp * alnsg_amode(mamgc(n)%ModId)**2 )
 
              ! Method is to solve bidiagonal matrix
              ! which is implicit and first order accurate in Z

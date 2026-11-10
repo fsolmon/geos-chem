@@ -63,7 +63,10 @@ CONTAINS
 #ifdef MOSAIC_SPECIES
     USE Mam_Gc_Access_Mod, ONLY : MAM_Cl_Fine, MAM_Cl_Coarse,               &
                                   MAM_NO3_Fine, MAM_SO4_Fine,               &
-                                  MAM_NO3_Coarse_SS
+                                  MAM_NO3_Coarse_SS,                        &
+                                  MAM_SSAlkShadow, MAM_SSAlk,   & ! FAB 11.25.28
+                                  MAM_CldHalCB, MAM_CBCl_Fine,              &
+                                  MAM_CBCl_Coarse, MAM_CldUptake  ! FAB 11.25.31
 #endif
 
   ! Species ID flags
@@ -162,11 +165,26 @@ CONTAINS
                                State_Chm%Species(id_SALA  )%Conc(I,J,L),     &
                                0.0_dp                                       )
     H%f_Alk_SSA     = MAX( MIN( H%f_Alk_SSA, 1.0_dp ), 0.0_dp )
-    H%f_Acid_SSA    = 1.0_dp - H%f_Alk_SSA
     H%f_Alk_SSC     = SafeDiv( State_Chm%Species(id_SALCAL)%Conc(I,J,L),     &
                                State_Chm%Species(id_SALC  )%Conc(I,J,L),     &
                                0.0_dp                                       )
     H%f_Alk_SSC     = MAX( MIN( H%f_Alk_SSC, 1.0_dp ), 0.0_dp )
+#ifdef MOSAIC_SPECIES
+    ! FAB (devnotes 11.25.28): with mam_ssalk_shadow, the alkaline fractions
+    ! come from MOSAIC CaCO3 (sea-salt share) over the emitted sea-salt
+    ! alkalinity, both MAM, in the troposphere. The STD ratio above divides
+    ! by the ghost SALA/SALC tracers, which MAM sea salt never touches.
+    IF ( MAM_SSAlkShadow() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       BLOCK
+         REAL(dp) :: alk, falk
+         CALL MAM_SSAlk( State_Chm, I, J, L, 1, alk, falk )
+         H%f_Alk_SSA = falk
+         CALL MAM_SSAlk( State_Chm, I, J, L, 2, alk, falk )
+         H%f_Alk_SSC = falk
+       END BLOCK
+    ENDIF
+#endif
+    H%f_Acid_SSA    = 1.0_dp - H%f_Alk_SSA
     H%f_Acid_SSC    = 1.0_dp - H%f_Alk_SSC
     H%SSA_is_Alk    = ( ABS( H%f_Alk_SSA ) > 0.01_dp )
     H%SSA_is_Acid   = ( .not.  H%SSA_is_Alk          )
@@ -228,9 +246,20 @@ CONTAINS
     ! molec/cm3); above the tropopause it replaces the STD tracer, so that the
     ! chloride amount sits on the same (MAM) sea-salt area it is divided by.
     ! Bromide and natSurface (UCX NAT nitrate) stay on C().
-    CALL Halide_Conc( I, J, L, H,                                            &
-                      ClA = MAM_Cl_Fine  ( State_Chm, I, J, L ),             &
-                      ClC = MAM_Cl_Coarse( State_Chm, I, J, L )             )
+    ! FAB (devnotes 11.25.31): with mam_cldchem_halide_cb the in-cloud Cl-
+    ! comes from the cloud-borne pool, troposphere only (MAM is inert above).
+    IF ( MAM_CldHalCB() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       CALL Halide_Conc( I, J, L, H,                                         &
+                         ClA     = MAM_Cl_Fine    ( State_Chm, I, J, L ),    &
+                         ClC     = MAM_Cl_Coarse  ( State_Chm, I, J, L ),    &
+                         ClCbA   = MAM_CBCl_Fine  ( State_Chm, I, J, L ),    &
+                         ClCbC   = MAM_CBCl_Coarse( State_Chm, I, J, L ),    &
+                         NoGasCl = MAM_CldUptake()                          )
+    ELSE
+       CALL Halide_Conc( I, J, L, H,                                         &
+                         ClA = MAM_Cl_Fine  ( State_Chm, I, J, L ),          &
+                         ClC = MAM_Cl_Coarse( State_Chm, I, J, L )          )
+    ENDIF
 #else
     CALL Halide_Conc( I, J, L, H  )
 #endif
@@ -360,12 +389,13 @@ CONTAINS
 !\\
 ! !INTERFACE:
 !
-  SUBROUTINE Halide_Conc( I, J, L, H, ClA, ClC )
+  SUBROUTINE Halide_Conc( I, J, L, H, ClA, ClC, ClCbA, ClCbC, NoGasCl )
 !
 ! !USES:
 !
     USE Gckpp_Global
     USE GcKpp_Parameters
+    USE rateLawUtilFuncs, ONLY : SafeDiv   ! FAB 11.25.31
 !
 ! !INPUT PARAMETERS:
 !
@@ -375,6 +405,12 @@ CONTAINS
     ! FAB: fine/coarse sea-salt chloride [molec/cm3]; default C(ind_SALACL)
     ! and C(ind_SALCCL). MAM builds pass MAM Cl- (fullchem_SetStateHet).
     REAL(dp), OPTIONAL, INTENT(IN) :: ClA, ClC
+    ! FAB (devnotes 11.25.31): cloud-borne fine/coarse Cl- [molec/cm3, box
+    ! means]; if given, they replace the STD in-cloud aerosol Cl- terms.
+    ! NoGasCl: gas HCl does not add to the in-cloud Cl- (the cloud-water
+    ! uptake has already put the dissolved HCl into the cloud-borne pool).
+    REAL(dp), OPTIONAL, INTENT(IN) :: ClCbA, ClCbC
+    LOGICAL,  OPTIONAL, INTENT(IN) :: NoGasCl
 !
 ! !OUTPUT PARAMETERS:
 !
@@ -387,6 +423,7 @@ CONTAINS
 !
     REAL(dp) :: Br_conc, Cl_conc, denom, HBr, HCl
     REAL(dp) :: nClA, nClC   ! FAB: fine/coarse sea-salt Cl- [molec/cm3]
+    LOGICAL  :: noGas        ! FAB 11.25.31
 
     !=======================================================================
     ! Initialization
@@ -442,6 +479,31 @@ CONTAINS
        H%Cl_conc_CldG = ( Cl_conc * C(ind_HCl   )          ) / denom
        H%Cl_conc_CldA = ( Cl_conc * nClA * 0.7_dp ) / denom
        H%Cl_conc_CldC = ( Cl_conc * nClC          ) / denom
+    ENDIF
+
+    ! FAB (devnotes 11.25.31): in-cloud Cl- from the cloud-borne pool (E3SM
+    ! view, as the option-1 cloud pH): MAMCB Cl- are box means held by the
+    ! cloudy fraction, so the in-cloud concentration is (CB/CldFr) over the
+    ! in-cloud LWC (VLiq/CldFr) = CB/VLiq. No Henry partition (already Cl-
+    ! in drops, partitioned by MOSAIC/uptake) and no 0.7 activated fraction.
+    ! Gas HCl adds through the STD Henry term unless the cloud-water uptake
+    ! is on. Bromide stays on the STD expression above (BrSALA/BrSALC are not
+    ! activated). The KPP reactants stay SALACL/SALCCL (interstitial shadow);
+    ! mam_driv returns their KPP loss to interstitial + cloud-borne Cl-.
+    IF ( PRESENT( ClCbA ) .AND. PRESENT( ClCbC ) ) THEN
+       H%Cl_conc_CldG = 0.0_dp
+       H%Cl_conc_CldA = 0.0_dp
+       H%Cl_conc_CldC = 0.0_dp
+       IF ( SafeDiv( H%VLiq, H%CldFr, 0.0_dp ) >= 1.0e-20_dp ) THEN
+          H%Cl_conc_CldA = ClCbA / ( H%VLiq * H%AVO * 1.0e-3_dp )
+          H%Cl_conc_CldC = ClCbC / ( H%VLiq * H%AVO * 1.0e-3_dp )
+          noGas = .FALSE.
+          IF ( PRESENT( NoGasCl ) ) noGas = NoGasCl
+          IF ( .not. noGas ) THEN
+             CALL Get_Halide_CldConc( H, 0.0_dp, C(ind_HCl), Br_conc, Cl_conc )
+             H%Cl_conc_CldG = Cl_conc
+          ENDIF
+       ENDIF
     ENDIF
 
     ! Total Br- and Cl- in cloud

@@ -994,14 +994,14 @@ MODULE gckpp_Monitor
      '    HOCl + SALACL --> LOx + Cl2 + H2O                                                               ' /) ! index up to 810
   CHARACTER(LEN=100), PARAMETER, DIMENSION(30) :: EQN_NAMES_27 = (/ &
      '    HOCl + SALCCL --> LOx + Cl2 + H2O                                                               ', & ! index 811
-     '       HOCl + SO2 --> PH2SO4 + LOx + PSO4 + SO4 + HCl                                               ', & ! index 812
+     '       HOCl + SO2 --> PSO4AQ + LOx + PSO4 + SO4 + HCl                                               ', & ! index 812
      '       HOBr + HBr --> LOx + Br2 + H2O                                                               ', & ! index 813
      '       HOBr + HCl --> LOx + BrCl + H2O                                                              ', & ! index 814
      '    HOBr + SALACL --> LOx + BrCl + H2O                                                              ', & ! index 815
      '    HOBr + SALCCL --> LOx + BrCl + H2O                                                              ', & ! index 816
      '    HOBr + BrSALA --> LOx + Br2                                                                     ', & ! index 817
      '    HOBr + BrSALC --> LOx + Br2                                                                     ', & ! index 818
-     '       HOBr + SO2 --> PH2SO4 + LOx + PSO4 + SO4 + HBr                                               ', & ! index 819
+     '       HOBr + SO2 --> PSO4AQ + LOx + PSO4 + SO4 + HBr                                               ', & ! index 819
      '         O3 + HBr --> HOBr                                                                          ', & ! index 820
      '      O3 + BrSALA --> HOBr                                                                          ', & ! index 821
      '      O3 + BrSALC --> HOBr                                                                          ', & ! index 822

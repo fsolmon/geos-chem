@@ -639,6 +639,7 @@ CONTAINS
     USE Tomas_Mod,          ONLY : GetFraction
 #endif
     USE UnitConv_Mod
+    USE Mam_Gc_Access_Mod,  ONLY : MAM_ActFrac   ! FAB 2026-11-02
 !
 ! !INPUT PARAMETERS:
 !
@@ -916,11 +917,22 @@ CONTAINS
           ELSE
              CALL F_AEROSOL( KC, KcScale, Input_Opt, State_Grid, State_Met, F )
              IF ( SpcInfo%WD_AerScavEff > 0.0_fp ) THEN
-                F = F * MIN(1.0_fp,                                                 &
-                    State_Chm%GCMAM(SpcInfo%MamModId)%hygro                        &
-                    * 27.0_fp                                                       &
-                    * (2.0_fp * State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad)**3     &
-                    * 2.5e-5_fp / 3.7044e-26_fp )
+                ! FAB (2026-11-02): activated fraction via MAM_ActFrac
+                ! (legacy ramp or lognormal fm, mam_act_lognormal)
+                ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
+                ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
+                ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
+                DO L = 1, State_Grid%NZ
+                DO J = 1, State_Grid%NY
+                DO I = 1, State_Grid%NX
+                   IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
+                   F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
+                      State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
+                      State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
+                      2.5e-5_fp, 3.7044e-26_fp, .FALSE. )
+                ENDDO
+                ENDDO
+                ENDDO
              END IF
           END IF
        END IF
@@ -962,11 +974,22 @@ CONTAINS
           ELSE
              CALL F_AEROSOL( KC, KcScale, Input_Opt, State_Grid, State_Met, F )
              IF ( SpcInfo%WD_AerScavEff > 0.0_fp ) THEN
-                F = F * MIN(1.0_fp,                                                 &
-                    State_Chm%GCMAM(SpcInfo%MamModId)%hygro                        &
-                    * 27.0_fp                                                       &
-                    * (2.0_fp * State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad)**3     &
-                    * 2.5e-5_fp / 3.7044e-26_fp )
+                ! FAB (2026-11-02): activated fraction via MAM_ActFrac
+                ! (legacy ramp or lognormal fn, mam_act_lognormal)
+                ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
+                ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
+                ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
+                DO L = 1, State_Grid%NZ
+                DO J = 1, State_Grid%NY
+                DO I = 1, State_Grid%NX
+                   IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
+                   F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
+                      State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
+                      State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
+                      2.5e-5_fp, 3.7044e-26_fp, .TRUE. )
+                ENDDO
+                ENDDO
+                ENDDO
              END IF
           END IF
        END IF
@@ -1270,6 +1293,7 @@ CONTAINS
     USE State_Chm_Mod, ONLY : ChmState
     USE State_Met_Mod, ONLY : MetState
     USE Mam_Gc_Access_Mod, ONLY : MAM_CldUptkDone   ! FAB 11.25.25
+    USE Mam_Gc_Access_Mod, ONLY : MAM_RainoutArea   ! FAB 2026-10-15
 !
 ! !INPUT PARAMETERS:
 !
@@ -1308,6 +1332,7 @@ CONTAINS
     REAL(fp)               :: Ki, SO2LOSS
     REAL(fp)               :: NOLIQ        ! FAB 11.25.25
     LOGICAL                :: CBUPTK       ! FAB 11.25.25
+    REAL(fp)               :: Q_MAM, CWC_MAM, K_MAM, F_MAM, CF_MAM ! FAB 2026-10-15
 #ifdef LUO_WETDEP
     REAL(fp)               :: LIQCLD, ICECLD
     REAL(fp)               :: YCLDICE, FICE, FC, RAINRATE
@@ -1538,12 +1563,49 @@ CONTAINS
        ! CB: normalise F by CLDF so the scavenging rate reflects the in-cloud
        ! concentration (CB mass is distributed over CF, not the full box).
        ! Cap at 1.0: in-cloud precip fraction cannot exceed the cloud itself.
-       ! Interstitial MAM never reaches here — cycled in the outer species loop.
+       ! Interstitial MAM reaches here with MAM_RainoutArea() == 2, or 1/3 at T < 237 K.
+       ! FAB (2026-10-15): the STD F (Jacob 2000, L = 1e-6) ignores CLDF and
+       ! tends to 1 for Q >> 1e-10, while CB lives in CLDF only. Option 2
+       ! (default) also rains out interstitial over F outside the cloud.
+       ! Option 1 takes the raining part of the cloud from the met cloud
+       ! water instead (Luo et al. 2019 F' without the KINC/TKICE terms):
+       ! in-cloud fraction min(1, Q/(K CWC)), K = 1e-4 + Q/CWC; too fast in
+       ! ice cloud without those terms (test only). Option 3 (2026-10-26)
+       ! is option 1 with CWC >= 1e-6 (the STD L), so K and the in-cloud
+       ! fraction never exceed the STD K and F'. The STD F, FTOP and
+       ! washout area are unchanged for all other species.
        IF ( SpcInfo%MamModId > 0 .and. SpcInfo%Is_CloudBorne ) THEN
-         RAINFRAC = GET_RAINFRAC( K_RAIN,                                    &
-                                  MIN( F / MAX( State_Met%CLDF(I,J,L),      &
-                                               1.e-3_fp ), 1.0_fp ),        &
-                                  DT )
+         IF ( MAM_RainoutArea() == 1 .or. MAM_RainoutArea() == 3 ) THEN
+           Q_MAM = MAX( State_Met%QQ(L,I,J), 0.0_fp )
+           IF ( Q_MAM > 0.0_fp ) THEN
+             CWC_MAM = MAX( 1.e-30_fp, Q_MAM * DT                            &
+                       + ( State_Met%QL(I,J,L) + State_Met%QI(I,J,L) )      &
+                       * State_Met%AIRDEN(I,J,L) * 1.e-3_fp )
+             IF ( MAM_RainoutArea() == 3 ) CWC_MAM = MAX( CWC_MAM, 1.e-6_fp )
+             K_MAM   = LS_K_RAIN( Q_MAM, CWC_MAM )
+             F_MAM   = MIN( 1.0_fp, Q_MAM / ( K_MAM * CWC_MAM ) )
+             RAINFRAC = GET_RAINFRAC( K_MAM, F_MAM, DT )
+           ELSE
+             RAINFRAC = 0.0_fp
+           ENDIF
+         ELSE
+           RAINFRAC = GET_RAINFRAC( K_RAIN,                                  &
+                                    MIN( F / MAX( State_Met%CLDF(I,J,L),    &
+                                                 1.e-3_fp ), 1.0_fp ),      &
+                                    DT )
+         ENDIF
+       ELSE IF ( SpcInfo%MamModId > 0 .and. MAM_RainoutArea() /= 2 ) THEN
+         ! Options 1/3, T < 237 K only (DO_RAINOUT_ONLY): interstitial in ice
+         ! cloud rained out like STD (whole F, STD ice efficiency below) =
+         ! ice nucleation / crystal scavenging. Under LUO_WETDEP this is the
+         ! term Luo limits by (1 - exp(-dt TKICE)) and KINC (devnotes 11.25.39).
+         RAINFRAC = GET_RAINFRAC( K_RAIN, F, DT )
+       ELSE IF ( SpcInfo%MamModId > 0 ) THEN
+         ! Option 2: interstitial in the part of F outside the cloud, as a
+         ! fraction of the clear air where it lives
+         CF_MAM   = MIN( MAX( State_Met%CLDF(I,J,L), 0.0_fp ), 0.999_fp )
+         F_MAM    = MIN( 1.0_fp, MAX( F - CF_MAM, 0.0_fp ) / ( 1.0_fp - CF_MAM ) )
+         RAINFRAC = GET_RAINFRAC( K_RAIN, F_MAM, DT )
        ELSE
          RAINFRAC = GET_RAINFRAC( K_RAIN, F, DT )
        END IF
@@ -1726,6 +1788,9 @@ CONTAINS
     USE State_Chm_Mod,  ONLY : ChmState
     USE State_Grid_Mod, ONLY : GrdState
     USE State_Met_Mod,  ONLY : MetState
+#if defined (MODAL_AERO_4MODE) || defined (MODAL_AERO_4MODE_MOM)
+    USE Mam_Gc_Access_Mod, ONLY : MAM_WashCoarseStd, MAM_WashSnow   ! FAB 11.25.29
+#endif
 #ifdef APM
     USE APM_INIT_MOD,   ONLY : APMIDS
     USE APM_INIT_MOD,   ONLY : RDRY, RSALT, RDST, DENDST
@@ -1794,6 +1859,9 @@ CONTAINS
     REAL(f8)               :: K0,  CR, pKa
 #if defined(APM) || defined (MODAL_AERO_4MODE) || defined (MODAL_AERO_4MODE_MOM)
     REAL(fp)               :: RIN
+#endif
+#if defined (MODAL_AERO_4MODE) || defined (MODAL_AERO_4MODE_MOM)
+    REAL(fp)               :: WASHRATE_MAM, PHOUR_MAM   ! FAB 11.25.29
 #endif
 #ifdef LUO_WETDEP
     REAL(f8)               :: Hplus, HCSO2, HCNH3, Ks1, Ks2, T_Term
@@ -2023,15 +2091,39 @@ CONTAINS
        ! Washout applies to MAM interstitial only — CB aerosol is inside droplets
        IF(SpcInfo%MamModId > 0 .and. .not. SpcInfo%Is_CloudBorne) THEN
            KIN = .TRUE.
-           RIN = 0.0_fp
-           IF(SpcInfo%MP_SizeResNum)THEN
-              RIN =State_Chm%GCMAM(SpcInfo%MamModId)  &
-                                          %nuwetrad(I,J,L)
-            ELSEIF(SpcInfo%MP_SizeResAer) THEN
-              RIN  = State_Chm%GCMAM(SpcInfo%MamModId)  &
-                                          %wetrad(I,J,L)
-            END IF
-            CALL WASHFRAC_APMSIZE_AEROSOL(RIN, DT, F, PP, TK, WASHFRAC)
+           ! FAB (devnotes 11.25.29): coarse mode (MAM mode 3, ordering
+           ! asserted in MAM_INIT) optionally with the STD coarse-aerosol
+           ! washout (rain + snow), as for STD SALC/NITs (namelist
+           ! mam_wash_coarse_std); the APM table is ~2.5x lower there.
+           IF ( MAM_WashCoarseStd() .AND. SpcInfo%MamModId == 3 ) THEN
+              WASHFRAC = WASHFRAC_COARSE_AEROSOL( DT, F, PP, TK )
+           ELSE
+              RIN = 0.0_fp
+              IF(SpcInfo%MP_SizeResNum)THEN
+                 RIN =State_Chm%GCMAM(SpcInfo%MamModId)  &
+                                             %nuwetrad(I,J,L)
+               ELSEIF(SpcInfo%MP_SizeResAer) THEN
+                 RIN  = State_Chm%GCMAM(SpcInfo%MamModId)  &
+                                             %wetrad(I,J,L)
+               END IF
+              ! FAB (11.25.29): the APM table is for rain only (0 below
+              ! 268 K). With mam_wash_snow, below 268 K use the APM rain
+              ! rate at this size x the STD fine-aerosol snow/rain ratio
+              ! 26 Ph^0.96 / Ph^0.61 (K_WASH cancels), Ph = in-precip mm/h.
+              CALL WASHFRAC_APMSIZE_AEROSOL( RIN, DT, F, PP,               &
+                                             MAX( TK, 268.0_fp ), WASHFRAC )
+              IF ( TK < 268.0_fp ) THEN
+                 IF ( MAM_WashSnow() .AND. F > 0.0_fp .AND. PP > 0.0_fp ) THEN
+                    WASHRATE_MAM = -LOG( MAX( 1.0_fp - WASHFRAC / F,       &
+                                              1.0e-30_fp ) ) / DT
+                    PHOUR_MAM    = PP / F * 3.6e+4_fp
+                    WASHFRAC     = F * ( 1.0_fp - EXP( -WASHRATE_MAM      &
+                                   * 26.0_fp * PHOUR_MAM**0.35_fp * DT ) )
+                 ELSE
+                    WASHFRAC = 0.0_fp
+                 ENDIF
+              ENDIF
+           ENDIF
          ENDIF
 #endif
 #ifdef TOMAS
@@ -4287,6 +4379,7 @@ END FUNCTION WASHFRAC_DUSTBIN
     USE State_Diag_Mod, ONLY : DgnState              ! Diag State object
     USE State_Grid_Mod, ONLY : GrdState              ! Grid State object
     USE State_Met_Mod,  ONLY : MetState              ! Met State object
+    USE Mam_Gc_Access_Mod, ONLY : MAM_RainoutArea    ! FAB 2026-10-15
 #ifdef TOMAS
     USE TOMAS_MOD,      ONLY : GETFRACTION
 #endif
@@ -4400,8 +4493,27 @@ END FUNCTION WASHFRAC_DUSTBIN
        ! Rainout (stratiform) applies only to CB aerosol.
        ! Interstitial MAM is not rained out here; activation into CB is handled
        ! by MAM_ACTIVATE_EVAP in mam_driv_mod before this wet-dep step.
+       ! FAB (2026-10-15): except with MAM_RainoutArea() == 2 (interstitial
+       ! outside the cloud but inside the STD F, see RAINOUT). For options
+       ! 1-2 a skipped interstitial species passes the rained-out mass from
+       ! above down unchanged: DSpc(L) is zeroed per column and the washout
+       ! step at a rainout level adds to DSpc(L), so without this the mass
+       ! washed out above was dropped (no re-evaporation, no surface flux).
+       ! Option 0 keeps the legacy behaviour bit-for-bit.
+       ! FAB (devnotes 11.25.39, 2026-10-27): options 1/3 rain out the
+       ! interstitial in ice cloud (T < 237 K) as STD does (see RAINOUT):
+       ! no CB there with the Henning cutoff, and no other ice-cloud sink.
        IF (State_Chm%SpcData(N)%Info%MamModId > 0 .and.                   &
-         .not. State_Chm%SpcData(N)%Info%Is_CloudBorne) cycle
+         .not. State_Chm%SpcData(N)%Info%Is_CloudBorne) THEN
+          IF ( ( MAM_RainoutArea() /= 2 .and.                                &
+                 .not. ( MAM_RainoutArea() /= 0 .and.                        &
+                         State_Met%T(I,J,L) < 237.0_fp ) )                   &
+               .or. PRESENT( CB_Only ) ) THEN
+             IF ( MAM_RainoutArea() /= 0 .and. .not. PRESENT( CB_Only ) .and. &
+                  L < State_Grid%NZ ) DSpc(NW,L,I,J) = DSpc(NW,L+1,I,J)
+             CYCLE
+          ENDIF
+       ENDIF
        ! FAB: surface-level call (WETDEP section 7a) touches CB species only
        IF ( PRESENT( CB_Only ) ) THEN
           IF ( CB_Only .and.                                                 &

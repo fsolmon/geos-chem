@@ -961,6 +961,9 @@ CONTAINS
     USE HCO_Calc_Mod,       ONLY : HCO_EvalFld
 #endif
     USE Input_Opt_Mod,      ONLY : OptInput
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+    USE modal_aero_data,    ONLY : alnsg_amode   ! FAB 11.25.29
+#endif
     USE Species_Mod,        ONLY : Species
     USE State_Chm_Mod,      ONLY : ChmState
     USE State_Diag_Mod,     ONLY : DgnState
@@ -1153,6 +1156,8 @@ CONTAINS
     ! Added these to pass particle density & number to DUST_SFCRSII
     ! so as to avoid parallelization errors with TOMAS (bmy, 1/31/14)
     REAL(f8) :: DIAM, DEN
+    REAL(f8) :: VFAC   ! FAB 11.25.29: settling factor passed to DUST_SFCRSII
+    LOGICAL  :: LSPH   ! FAB 11.25.38: MAM modes are spheres (no dust KAI)
 
     ! Logical switch for POPS in order to use octanol-air partitioning instead
     ! of Henry's Law for scaling of cuticular resitances (clf, 1/3/2011)
@@ -1299,6 +1304,7 @@ CONTAINS
     !$OMP PRIVATE( C1X,       VK,      I,       J,      IW                  )&
     !$OMP PRIVATE( DIAM,      DEN,     XLAI_FP, SUNCOS_FP,       CFRAC_FP   )&
     !$OMP PRIVATE( N_SPC,     alpha,   DEPVw,   VTSoutput,       VTSoutput_ )&
+    !$OMP PRIVATE( VFAC,     LSPH                                            )&
 #ifdef TOMAS
     !$OMP PRIVATE( BIN                                                      )&
 #endif
@@ -1726,10 +1732,21 @@ CONTAINS
                       ! Particle density [kg/m3]
                       DEN   = A_DEN(K)
 #endif
+                      VFAC  = 1.0_f8
+                      LSPH  = .FALSE.
 #if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
 !FAB depvel for mam uses the size dependant DUST_SFCRSII
 !modal wet radius and densities are directly passed
                       IF(SpcInfo%MamModId > 0 ) THEN
+                         ! FAB (devnotes 11.25.29): one diameter stands for a
+                         ! lognormal mode; the moment-weighted Stokes settling
+                         ! velocity is exp(2 ln^2 sigma) x v(moment median),
+                         ! for number (number median) and mass (volume median)
+                         ! alike (E3SM modal_aero_depvel_part "dispersion").
+                         VFAC = EXP( 2.0_f8 * alnsg_amode(SpcInfo%MamModId)**2 )
+                         ! FAB (devnotes 11.25.38): no dust shape factor KAI
+                         ! for MAM modes (E3SM has none; MAM_SETTL has none).
+                         LSPH = .TRUE.
                          IF(SpcInfo%MP_SizeResNum)THEN
                             DIAM =State_Chm%GCMAM(SpcInfo%MamModId)  &
                                           %nuwetrad(I,J,1)*2.D0     
@@ -1778,7 +1795,9 @@ CONTAINS
                                                     USTAR(I,J),              &
                                                     DIAM,                    &
                                                     DEN,                     &
-                                                    VTSoutput )
+                                                    VTSoutput,               &
+                                                    VFAC = VFAC,             &
+                                                    SPHERE = LSPH )
 
                       VTSoutput_(K,LDT) = VTSoutput
 
@@ -4307,7 +4326,7 @@ CONTAINS
 !
 
   FUNCTION DUST_SFCRSII( K, II, PRESS, TEMP, USTAR, DIAM, &
-                         DEN, VTSout) RESULT( RS )
+                         DEN, VTSout, VFAC, SPHERE ) RESULT( RS )
 !
 ! !INPUT PARAMETERS:
 !
@@ -4318,6 +4337,14 @@ CONTAINS
     REAL(f8), INTENT(IN) :: USTAR   ! Friction velocity [m/s]
     REAL(f8), INTENT(IN) :: DIAM    ! Particle diameter [m]
     REAL(f8), INTENT(IN) :: DEN     ! Particle density [kg/m3]
+    ! FAB (devnotes 11.25.29): factor on the settling velocity, used for the
+    ! settling term of Vd and the Stokes number of impaction. MAM passes the
+    ! lognormal dispersion factor exp(2 ln^2 sigma) of the mode (E3SM
+    ! modal_aero_depvel_part); absent = 1 (dust bins, unchanged).
+    REAL(f8), INTENT(IN), OPTIONAL :: VFAC
+    ! FAB (devnotes 11.25.38): .TRUE. = spherical particle, no dust shape
+    ! factor KAI on settling (MAM modes); absent = KAI (dust bins, unchanged).
+    LOGICAL,  INTENT(IN), OPTIONAL :: SPHERE
 
 !
 ! !OUTPUT PARAMETERS:
@@ -4508,6 +4535,9 @@ CONTAINS
     ! Add effects of dust nonsphericity for gravitational settling
     ! (D. Zhang, Mar 3, 2025)
     CONST = 1.0_f8 / KAI * DEN * DIAM**2 * g0 / 18.e+0_f8 
+    IF ( PRESENT( SPHERE ) ) THEN
+       IF ( SPHERE ) CONST = DEN * DIAM**2 * g0 / 18.e+0_f8
+    ENDIF
 
     !=================================================================
     !   # air molecule number density
@@ -4542,6 +4572,7 @@ CONTAINS
 
     ! Settling velocity [m/s]
     VTS  = CONST * SLIP / VISC
+    IF ( PRESENT( VFAC ) ) VTS = VTS * VFAC   ! FAB 11.25.29: modal dispersion
     VTSout = VTS
 
     ! Brownian diffusion constant for particle (m2/s)

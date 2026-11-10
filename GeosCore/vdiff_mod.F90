@@ -98,6 +98,24 @@ MODULE Vdiff_Mod
   INTEGER,  ALLOCATABLE :: mixId(:)          ! species index of mixing slot
   REAL(fp)              :: vdFogCB = 0.0_fp  ! CB fog dep. velocity [m/s]
 
+  ! FAB: species are kg/kg DRY here and the mass-conservation fix sums
+  ! q*AD (dry), but the surface flux and the diffusion weights use the
+  ! MOIST layer thickness (rpdel). The fix then returns ~x_w (column
+  ! water-vapour mass fraction) of the surface flux, plus the diffusion
+  ! residual (dry/moist ratio varies with height on the hybrid grid), to
+  ! the whole column in proportion to q, which pumps
+  ! species with a large flux/burden ratio and no sink aloft (MAM mode 4)
+  ! into the stratosphere. Switches, read from the environment:
+  !  GC_VDIFF_DRY     : dry layer thickness (DELP_DRY) for the species
+  !                     (surface flux, counter-gradient, diffusion weights).
+  !                     DEFAULT ON since 2026-10-13 (= upstream patch
+  !                     proposed on geos-chem #3165); GC_VDIFF_DRY=0 gives
+  !                     back the upstream moist-thickness behaviour
+  !  GC_VDIFF_CLAMP=1 : if sum_qp0 <= 0 skip the rescale instead of
+  !                     zeroing the column (default off = upstream)
+  LOGICAL               :: vdiffDry       = .TRUE.
+  LOGICAL               :: vdiffClampSkip = .FALSE.
+
 CONTAINS
 !EOC
 !------------------------------------------------------------------------------
@@ -252,6 +270,14 @@ CONTAINS
          zem(plonl,plev), &        ! term in tri-diag. matrix system (momentum)
          termh(plonl,plev), &      ! 1./(1.+cah(k) + cch(k) - cch(k)*zeh(k-1))
          termm(plonl,plev)         ! 1./(1.+cam(k) + ccm(k) - ccm(k)*zem(k-1))
+    ! FAB: species layer weights and tri-diag terms (= heat ones unless
+    ! vdiffDry, then built on the dry thickness)
+    real(fp) :: &
+         rpdelq(plonl,plev), &     ! 1./pdel for species
+         cahq(plonl,plev), &       ! -upper diag for species
+         cchq(plonl,plev), &       ! -lower diag for species
+         zeq(plonl,plev), &        ! tri-diag term for species
+         termq(plonl,plev)         ! tri-diag term for species
     logical :: adjust(plonl)
 
     real(fp) :: &
@@ -338,6 +364,15 @@ CONTAINS
     pintm1   = pint(:,lat,:)
     rpdel    = rpdel_arg(:,lat,:)
     rpdeli   = rpdeli_arg(:,lat,:)
+    ! FAB: species weights; DELP_DRY [hPa] is bottom-up, vdiff top-down
+    IF ( vdiffDry ) THEN
+       DO L = 1, plev
+          rpdelq(:,L) = 1.0_fp / ( State_Met%DELP_DRY(:,lat,plev-L+1)        &
+                                   * 100.0_fp )
+       ENDDO
+    ELSE
+       rpdelq = rpdel
+    ENDIF
     zm       = zm_arg(:,lat,:)
     shflx    = shflx_arg(:,lat)
     cflx     = 0.0_fp
@@ -400,7 +435,7 @@ CONTAINS
           tmp2 = vdFogCB * State_Met%AIRDEN(I,lat,1) * gravit * rpdel(I,plev)
           cflx(I,M) = - MAX( qp0(I,plev,M), 0.0_fp )                         &
                       * ( 1.0_fp - EXP( -tmp2 * ztodt ) )                    &
-                      / ( ztodt * gravit * rpdel(I,plev) )
+                      / ( ztodt * gravit * rpdelq(I,plev) )
        ENDDO
        ENDDO
     ENDIF
@@ -424,7 +459,7 @@ CONTAINS
        kvf(i,plevp) = 0.0_fp
     end do
     do m = 1,nspcmix
-       dqbot(:plonl,m) = cflx(:plonl,m)*tmp1(:plonl)
+       dqbot(:plonl,m) = cflx(:plonl,m)*(ztodt*gravit*rpdelq(:plonl,plev))
     end do
 
 !      !### Debug
@@ -573,6 +608,9 @@ CONTAINS
                       *(potbar(i,k+1)*kvh(i,k+1)*cgsh(i,k+1) &
                       - potbar(i,k)*kvh(i,k)*cgsh(i,k))
        end do
+       do i = 1,plonl
+          tmp1(i) = ztodtgor*rpdelq(i,k)
+       end do
        do m = 1,nspcmix
           do i = 1,plonl
              qmx(i,k,m) = qp1(i,k,m) + tmp1(i) &
@@ -657,6 +695,8 @@ CONTAINS
           cam(i,k  ) = kvm(i,k+1)*tmp2*rpdel(i,k  )
           cch(i,k+1) = kvh(i,k+1)*tmp2*rpdel(i,k+1)
           ccm(i,k+1) = kvm(i,k+1)*tmp2*rpdel(i,k+1)
+          cahq(i,k  ) = kvh(i,k+1)*tmp2*rpdelq(i,k  )
+          cchq(i,k+1) = kvh(i,k+1)*tmp2*rpdelq(i,k+1)
        end do
     end do
 
@@ -666,6 +706,7 @@ CONTAINS
     do i = 1,plonl
        cah(i,plev) = 0.0_fp
        cam(i,plev) = 0.0_fp
+       cahq(i,plev) = 0.0_fp
     end do
 
 !-----------------------------------------------------------------------
@@ -694,6 +735,22 @@ CONTAINS
        end do
     end do
 
+    ! FAB: same recursion for the species (identical to heat unless vdiffDry)
+    cchq(:,ntopfl) = 0.0_fp
+    zeq   = 0.0_fp
+    termq = 0.0_fp
+    do i = 1,plonl
+       termq(i,ntopfl) = 1.0_fp/(1.0_fp + cahq(i,ntopfl))
+       zeq(i,ntopfl)   = cahq(i,ntopfl)*termq(i,ntopfl)
+    end do
+    do k = ntopfl+1,plev-1
+       do i = 1,plonl
+          termq(i,k) =                                                       &
+            1.0_fp / ( 1.0_fp + cahq(i,k) + cchq(i,k)*( 1.0_fp - zeq(i,k-1) ) )
+          zeq(i,k)   = cahq(i,k)*termq(i,k)
+       end do
+    end do
+
     !### Debug
     IF ( Input_Opt%Verbose .and. ip < 5 .and. lat < 5 ) &
          CALL DEBUG_MSG( '### VDIFF: starting diffusion' )
@@ -702,8 +759,8 @@ CONTAINS
 ! 	... diffuse constituents
 !-----------------------------------------------------------------------
 
-    call qvdiff( nspcmix, qmx, dqbot, cch, zeh, &
-	         termh, qp1, plonl )
+    call qvdiff( nspcmix, qmx, dqbot, cchq, zeq, &
+	         termq, qp1, plonl )
 
 !-----------------------------------------------------------------------
 ! 	... identify and correct constituents exceeding user defined bounds
@@ -732,6 +789,9 @@ CONTAINS
        ! when cflx is negative large (eg. coarse mode aer dry deposition) 
        ! sum_qp0 can be negative (perhaps use an exponential form to prevent this). 
        ! . Here assume that sum_qp is zero.
+       ! With GC_VDIFF_CLAMP=1: skip the rescale for this column instead
+       ! (the old clamp scales the WHOLE column, strat included, to zero).
+       IF ( vdiffClampSkip .and. sum_qp0 <= 0.0_fp ) CYCLE
        sum_qp0 = max(0._fp, sum_qp0)
        ! also: not clear if qp0 is v/v or m/m , but cflx is k/m2/s. So the calculation is right
        ! only if qp0 is m/m       
@@ -1596,20 +1656,27 @@ CONTAINS
        ENDIF
     ENDDO
 
-    ! CB fog-droplet deposition velocity [m/s], from the environment
-    ! (MAM_CB_VDFOG) until it gets a config entry; default 0 = off.
-    vdFogCB = 0.0_fp
+    ! CB fog-droplet deposition velocity [m/s] (devnotes 11.25.33): default
+    ! 0.006 m/s; env MAM_CB_VDFOG overrides it (MAM_CB_VDFOG=0 turns it off).
+    vdFogCB = 0.006_fp
     CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CB_VDFOG', EnvStr, STATUS=ios )
     IF ( ios == 0 ) THEN
        READ( EnvStr, *, IOSTAT=ios ) vdFogCB
-       IF ( ios /= 0 ) vdFogCB = 0.0_fp
+       IF ( ios /= 0 ) vdFogCB = 0.006_fp
     ENDIF
     vdFogCB = MAX( vdFogCB, 0.0_fp )
 #endif
+    ! Dry-thickness and clamp switches (see module header)
+    CALL GET_ENVIRONMENT_VARIABLE( 'GC_VDIFF_DRY', EnvStr, STATUS=ios )
+    vdiffDry = .not. ( ios == 0 .and. TRIM( EnvStr ) == '0' )
+    CALL GET_ENVIRONMENT_VARIABLE( 'GC_VDIFF_CLAMP', EnvStr, STATUS=ios )
+    vdiffClampSkip = ( ios == 0 .and. TRIM( EnvStr ) == '1' )
     IF ( Input_Opt%amIRoot ) THEN
        WRITE( 6, '(a,i5,a,i5,a,es10.3)' ) 'Init_Vdiff: advected mixed:',    &
             nAdvMix, '  MAM cloud-borne mixed:', nCB,                       &
             '  CB fog dep. velocity [m/s]:', vdFogCB
+       WRITE( 6, '(a,l2,a,l2)' ) 'Init_Vdiff: GC_VDIFF_DRY:', vdiffDry,     &
+            '  GC_VDIFF_CLAMP:', vdiffClampSkip
     ENDIF
 
     ! Set the square of the mixing lengths

@@ -81,6 +81,7 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_Access_Check
   PUBLIC :: MAM_CBCycleTau
   PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
+  PUBLIC :: MAM_HalPassenger
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_SSAlk
   PUBLIC :: MAM_ActSs2Conv,   MAM_ActSs2CB, MAM_ActFiMax, MAM_CBVdFog
@@ -143,6 +144,14 @@ MODULE Mam_Gc_Access_Mod
   !   ssCaNa = (0.0335/40.08) / (0.349/22.99)                       = 0.0551
   !   ssA0Na = 2 (Ca - SO4)/Na, SO4/Na = (0.077/96.06)/(0.349/22.99) = 0.0528
   !          = 4.5e-3 eq/mol Na (= 0.069 eq/kg salt, the STD 0.07)
+  ! FAB (devnotes 11.27): sea-salt halides Br-/I- carried as MAM passengers
+  ! (MAMBR1/3, MAMI1/3 + CB, MAMLIB 'bromide'/'iodide', not seen by MOSAIC).
+  ! On: KPP BrSALA/BrSALC/ISALA/ISALC are shadows of modes 1/3 (like Cl-) and
+  ! the STD halide tracers are zeroed in the troposphere after KPP. Off
+  ! (default): STD halide tracers as before; the passenger species are zeroed
+  ! before MAM, so MAM sees exactly the pre-passenger state. Namelist
+  ! &ssalk_input mam_halide_passenger.
+  LOGICAL,  SAVE :: halPassenger = .FALSE.
   REAL(fp), SAVE :: ssCaNa      = 0.0551_fp
   REAL(fp), SAVE :: ssA0Na      = 4.52e-3_fp
   ! FAB (devnotes 11.25.29, 11.25.36-40; hardwired 11.29): MAM wet removal
@@ -265,10 +274,12 @@ CONTAINS
     ! switch mam_ssalk_shadow is read and must be 1. Absent group = defaults.
     SUBROUTINE Read_SSAlk_Nml()
       INTEGER  :: ios, iu
-      INTEGER  :: mam_ssalk_shadow
+      INTEGER  :: mam_ssalk_shadow, mam_halide_passenger
       REAL(fp) :: mam_ssalk_ca_na, mam_ssalk_a0_na
-      NAMELIST /ssalk_input/ mam_ssalk_shadow, mam_ssalk_ca_na, mam_ssalk_a0_na
+      NAMELIST /ssalk_input/ mam_ssalk_shadow, mam_ssalk_ca_na, mam_ssalk_a0_na, &
+                             mam_halide_passenger
       mam_ssalk_shadow = 1
+      mam_halide_passenger = 0
       mam_ssalk_ca_na  = ssCaNa
       mam_ssalk_a0_na  = ssA0Na
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
@@ -280,6 +291,7 @@ CONTAINS
       IF ( ios /= 0 ) RETURN
       IF ( mam_ssalk_shadow /= 1 ) nmlErr = '&ssalk_input mam_ssalk_shadow ' &
          // '/= 1 asks for a removed option, see devnotes 11.29'
+      halPassenger = ( mam_halide_passenger == 1 )
       IF ( mam_ssalk_ca_na > 0.0_fp ) ssCaNa = mam_ssalk_ca_na
       IF ( mam_ssalk_a0_na > 0.0_fp ) ssA0Na = mam_ssalk_a0_na
     END SUBROUTINE Read_SSAlk_Nml
@@ -784,6 +796,12 @@ CONTAINS
     IF ( .NOT. isNum ) x = x - 3.0_fp * lnsg / SQRT( 2.0_fp )
     f = 0.5_fp * ERFC( x )
   END FUNCTION MAM_ActFrac
+
+  FUNCTION MAM_HalPassenger() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = halPassenger
+  END FUNCTION MAM_HalPassenger
 
   SUBROUTINE MAM_SSAlk( State_Chm, I, J, L, grp, alk, falk )
     TYPE(ChmState), INTENT(IN)  :: State_Chm

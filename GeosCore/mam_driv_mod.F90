@@ -1287,7 +1287,6 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
     USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access,                             & ! FAB Step 5
                                   MAM_Access_Check,                            & ! FAB 11.29
                                   MAM_Init_CldUptake,                          & ! FAB 11.25.25
-                                  MAM_SSAlkShadow,                             & ! FAB 11.25.28
                                   MAM_CBCycleTau, MAM_CldHalCB,                & ! FAB 11.25.27/31
                                   MAM_WashCoarseStd, MAM_WashSnow,             & ! FAB 11.25.29
                                   MAM_Set_ActLnSg, MAM_ActLogn                   ! FAB 2026-11-02
@@ -1463,7 +1462,8 @@ END DO
  CALL MAM_Init_CldUptake( State_Grid%NX, State_Grid%NY, State_Grid%NZ )
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: CB cloud-cycling time scale [h] (mam_cb_cycle_tau, <=0 off) : ', MAM_CBCycleTau()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP in-cloud Cl- from cloud-borne Cl- (mam_cldchem_halide_cb, trop only) : ', MAM_CldHalCB()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALAAL/SALCAL + halogen gate from MOSAIC CaCO3 (mam_ssalk_shadow, trop only) : ', MAM_SSAlkShadow()
+ ! Sea-salt alkalinity hardwired (former &ssalk_input mam_ssalk_shadow):
+ ! KPP SALAAL/SALCAL + halogen acidity gate from MOSAIC CaCO3, troposphere.
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout coarse mode = STD coarse formula (mam_wash_coarse_std) : ', MAM_WashCoarseStd()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout below 268 K = APM rain x STD fine snow/rain ratio (mam_wash_snow) : ', MAM_WashSnow()
  CALL MAM_Set_ActLnSg( REAL( alnsg_amode(1:ntot_amode), fp ) )
@@ -1510,7 +1510,7 @@ SUBROUTINE MAM_KPP_Shadow_In( I, J, L, State_Chm, State_Met )
     USE gckpp_Parameters, ONLY : ind_HNO3                     ! FAB 11.25.30
     USE State_Chm_Mod,    ONLY : ChmState
     USE State_Met_Mod,    ONLY : MetState
-    USE Mam_Gc_Access_Mod, ONLY : MAM_SSAlkShadow, MAM_SSAlk   ! FAB 11.25.28
+    USE Mam_Gc_Access_Mod, ONLY : MAM_SSAlk   ! FAB 11.25.28
 
     INTEGER,        INTENT(IN) :: I, J, L
     TYPE(ChmState), INTENT(IN) :: State_Chm
@@ -1553,7 +1553,8 @@ SUBROUTINE MAM_KPP_Shadow_In( I, J, L, State_Chm, State_Met )
     ! MOSAIC then titrates the CaCO3 by itself (ion balance at the next
     ! call), so nothing is returned in MAM_KPP_Shadow_Out. The copy-back
     ! leaves the post-KPP shadow in the STD SALAAL/SALCAL tracers.
-    IF ( MAM_SSAlkShadow() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+    ! Hardwired 11.29 (former switch mam_ssalk_shadow).
+    IF ( State_Met%InTroposphere(I,J,L) ) THEN
        CALL MAM_SSAlk( State_Chm, I, J, L, 1, alk, falk )
        C(ind_SALAAL) = REAL( alk / ( MW(ind_SALAAL) * 7.0e-5_fp ), kind=KIND(C) )
        CALL MAM_SSAlk( State_Chm, I, J, L, 2, alk, falk )

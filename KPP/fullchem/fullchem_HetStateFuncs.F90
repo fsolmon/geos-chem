@@ -64,7 +64,7 @@ CONTAINS
     USE Mam_Gc_Access_Mod, ONLY : MAM_Cl_Fine, MAM_Cl_Coarse,               &
                                   MAM_NO3_Fine, MAM_SO4_Fine,               &
                                   MAM_NO3_Coarse_SS,                        &
-                                  MAM_SSAlkShadow, MAM_SSAlk,   & ! FAB 11.25.28
+                                  MAM_SSAlk,                    & ! FAB 11.25.28
                                   MAM_CldHalCB, MAM_CBCl_Fine,              &
                                   MAM_CBCl_Coarse                 ! FAB 11.25.31
 #endif
@@ -170,11 +170,12 @@ CONTAINS
                                0.0_dp                                       )
     H%f_Alk_SSC     = MAX( MIN( H%f_Alk_SSC, 1.0_dp ), 0.0_dp )
 #ifdef MOSAIC_SPECIES
-    ! FAB (devnotes 11.25.28): with mam_ssalk_shadow, the alkaline fractions
-    ! come from MOSAIC CaCO3 (sea-salt share) over the emitted sea-salt
-    ! alkalinity, both MAM, in the troposphere. The STD ratio above divides
-    ! by the ghost SALA/SALC tracers, which MAM sea salt never touches.
-    IF ( MAM_SSAlkShadow() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+    ! FAB (devnotes 11.25.28; hardwired 11.29): in the troposphere the
+    ! alkaline fractions come from MOSAIC CaCO3 (sea-salt share) over the
+    ! emitted sea-salt alkalinity, both MAM. The STD ratio above divides by
+    ! the ghost SALA/SALC tracers, which MAM sea salt never touches; it is
+    ! kept only above the tropopause (UCX, MAM inert there).
+    IF ( State_Met%InTroposphere(I,J,L) ) THEN
        BLOCK
          REAL(dp) :: alk, falk
          CALL MAM_SSAlk( State_Chm, I, J, L, 1, alk, falk )

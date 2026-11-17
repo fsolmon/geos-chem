@@ -82,7 +82,7 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_CBCycleTau
   PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
   PUBLIC :: MAM_PhotAer
-  PUBLIC :: MAM_SSAlkShadow,  MAM_SSAlk
+  PUBLIC :: MAM_SSAlk
   PUBLIC :: MAM_WashCoarseStd, MAM_WashSnow
   PUBLIC :: MAM_RainoutArea
   PUBLIC :: MAM_ActPhase
@@ -120,7 +120,7 @@ MODULE Mam_Gc_Access_Mod
   ! three gases. Removed: the options mam_cldph_mode 0/2, mam_cldph_caf,
   ! mam_cldchem_uptake 0, mam_cldchem_so4_bynum 0 and all env overrides (tag
   ! rc3-2026-11); their keys are still accepted in &cldchem_input at the
-  ! rc3 values, any other value stops the run (cldNmlErr).
+  ! rc3 values, any other value stops the run (nmlErr).
   ! Kept in &cldchem_input:
   !   mam_cb_cycle_tau      CB cloud-cycling time scale [h], default 2
   !                         (11.25.27; <= 0 = off)
@@ -131,17 +131,19 @@ MODULE Mam_Gc_Access_Mod
   !                         to test with the Br-/I- passengers (11.27).
   REAL(fp), SAVE :: cbCycTau  = 2.0_fp
   LOGICAL,  SAVE :: cldHalCB  = .FALSE.
-  CHARACTER(LEN=120), SAVE :: cldNmlErr = ''
+  ! Reason MAM_INIT must stop, set while reading the namelist (11.29)
+  CHARACTER(LEN=120), SAVE :: nmlErr = ''
   ! FAB (devnotes 11.25.28): KPP sea-salt alkalinity SALAAL/SALCAL and the
   ! halogen acidity gate f_Alk_SSA/SSC taken from MOSAIC CaCO3 (sea-salt
-  ! share) instead of the emitted STD tracers. Namelist group &ssalk_input
-  ! (mam_ssalk_shadow, env MAM_SSALK). Needs the pseudo-Ca sea-salt emission
+  ! share) instead of the emitted STD tracers; hardwired 11.29 (former switch
+  ! mam_ssalk_shadow, env MAM_SSALK; the STD-tracer gate is kept only above
+  ! the tropopause). Needs the pseudo-Ca sea-salt emission
   ! (HEMCO 5010 SSNamf 0.349 + 5012 SSCamf 0.0335, devnotes 11.25.20); the
-  ! two ratios are per mol emitted Na and must match those factors:
+  ! two ratios are per mol emitted Na and must match those factors (namelist
+  ! &ssalk_input mam_ssalk_ca_na, mam_ssalk_a0_na, if the factors change):
   !   ssCaNa = (0.0335/40.08) / (0.349/22.99)                       = 0.0551
   !   ssA0Na = 2 (Ca - SO4)/Na, SO4/Na = (0.077/96.06)/(0.349/22.99) = 0.0528
   !          = 4.5e-3 eq/mol Na (= 0.069 eq/kg salt, the STD 0.07)
-  LOGICAL,  SAVE :: ssAlkShadow = .FALSE.
   REAL(fp), SAVE :: ssCaNa      = 0.0551_fp
   REAL(fp), SAVE :: ssA0Na      = 4.52e-3_fp
   ! FAB (devnotes 11.25.29): washout of MAM interstitial aerosol, namelist
@@ -236,11 +238,6 @@ CONTAINS
       CHARACTER(LEN=16) :: EnvStr
       INTEGER           :: ios, iv
       REAL(fp)          :: rv
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_SSALK', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 ) ssAlkShadow = ( iv == 1 )
-      ENDIF
       CALL GET_ENVIRONMENT_VARIABLE( 'MAM_WASHCS', EnvStr, STATUS=ios )
       IF ( ios == 0 ) THEN
          READ( EnvStr, *, IOSTAT=ios ) iv
@@ -267,16 +264,10 @@ CONTAINS
          IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 1 ) actLogn = iv
       ENDIF
     END BLOCK
-    ! The alkalinity shadow needs MOSAIC Na, Ca and CO3 in modes 1-3
-    IF ( ANY( id_SSLT <= 0 ) .OR. ANY( id_CA <= 0 ) .OR.                      &
-         ANY( id_CO3 <= 0 ) ) ssAlkShadow = .FALSE.
-
     isReady = .TRUE.
 
   CONTAINS
 
-    ! &ssalk_input: mam_ssalk_shadow = 0 | 1, mam_ssalk_ca_na, mam_ssalk_a0_na
-    ! (see ssAlkShadow). Own group, own OPEN: absent group = defaults.
     ! &cldchem_input (see cbCycTau). Removed-option keys are read and must
     ! keep their rc3 values; absent group or file = defaults.
     SUBROUTINE Read_CldChem_Nml()
@@ -298,22 +289,24 @@ CONTAINS
       IF ( ios /= 0 ) RETURN
       READ( iu, NML=cldchem_input, IOSTAT=ios )
       CLOSE( iu )
-      IF ( ios > 0 ) cldNmlErr = 'cannot read &cldchem_input in namelist'
+      IF ( ios > 0 ) nmlErr = 'cannot read &cldchem_input in namelist'
       IF ( ios /= 0 ) RETURN
       IF ( mam_cldph_mode /= 1 .OR. mam_cldph_caf /= 1.0_fp .OR.             &
            mam_cldchem_uptake /= 1 .OR. mam_cldchem_so4_bynum /= 1 )         &
-         cldNmlErr = '&cldchem_input asks for a removed option (cldph_mode/' &
+         nmlErr = '&cldchem_input asks for a removed option (cldph_mode/'    &
                   // 'caf/uptake/so4_bynum), see devnotes 11.29'
       cbCycTau = mam_cb_cycle_tau
       cldHalCB = ( mam_cldchem_halide_cb == 1 )
     END SUBROUTINE Read_CldChem_Nml
 
+    ! &ssalk_input: mam_ssalk_ca_na, mam_ssalk_a0_na (see ssCaNa); the former
+    ! switch mam_ssalk_shadow is read and must be 1. Absent group = defaults.
     SUBROUTINE Read_SSAlk_Nml()
       INTEGER  :: ios, iu
       INTEGER  :: mam_ssalk_shadow
       REAL(fp) :: mam_ssalk_ca_na, mam_ssalk_a0_na
       NAMELIST /ssalk_input/ mam_ssalk_shadow, mam_ssalk_ca_na, mam_ssalk_a0_na
-      mam_ssalk_shadow = 0
+      mam_ssalk_shadow = 1
       mam_ssalk_ca_na  = ssCaNa
       mam_ssalk_a0_na  = ssA0Na
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
@@ -321,8 +314,10 @@ CONTAINS
       IF ( ios /= 0 ) RETURN
       READ( iu, NML=ssalk_input, IOSTAT=ios )
       CLOSE( iu )
+      IF ( ios > 0 ) nmlErr = 'cannot read &ssalk_input in namelist'
       IF ( ios /= 0 ) RETURN
-      ssAlkShadow = ( mam_ssalk_shadow == 1 )
+      IF ( mam_ssalk_shadow /= 1 ) nmlErr = '&ssalk_input mam_ssalk_shadow ' &
+         // '/= 1 asks for a removed option, see devnotes 11.29'
       IF ( mam_ssalk_ca_na > 0.0_fp ) ssCaNa = mam_ssalk_ca_na
       IF ( mam_ssalk_a0_na > 0.0_fp ) ssA0Na = mam_ssalk_a0_na
     END SUBROUTINE Read_SSAlk_Nml
@@ -387,11 +382,13 @@ CONTAINS
   FUNCTION MAM_Access_Check() RESULT( msg )
     CHARACTER(LEN=120) :: msg
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    msg = cldNmlErr
+    msg = nmlErr
     IF ( ANY( id_CBSO4 <= 0 ) .OR. ANY( id_CBNH4 <= 0 ) .OR.                  &
          ANY( id_CBNO3 <= 0 ) .OR. ANY( id_CBSSLT <= 0 ) .OR.                 &
          ANY( id_CBCL  <= 0 ) )                                               &
        msg = 'cloud pH needs MAMCB SO4/NH4/NO3/SSLT/CL in modes 1-3'
+    IF ( ANY( id_SSLT <= 0 ) .OR. ANY( id_CA <= 0 ) .OR. ANY( id_CO3 <= 0 ) ) &
+       msg = 'sea-salt alkalinity needs MAM SSLT/CA/CO3 in modes 1-3'
   END FUNCTION MAM_Access_Check
 
   FUNCTION MAM_CBCycleTau() RESULT( tau )
@@ -695,7 +692,6 @@ CONTAINS
 
 !------------------------------------------------------------------------------
 ! FAB (devnotes 11.25.28): sea-salt alkalinity from MOSAIC carbonate.
-! MAM_SSAlkShadow: switch (namelist mam_ssalk_shadow, env MAM_SSALK).
 ! MAM_SSAlk: for grp = 1 (fine, modes 1-2) or 2 (coarse, mode 3) returns
 !   alk  = 2 CO3 x share   [equivalents, in Conc units x 1 eq/ion]
 !   falk = alk / (ssA0Na x Na), in [0,1]: fraction of the emitted sea-salt
@@ -781,12 +777,6 @@ CONTAINS
     IF ( .NOT. isNum ) x = x - 3.0_fp * lnsg / SQRT( 2.0_fp )
     f = 0.5_fp * ERFC( x )
   END FUNCTION MAM_ActFrac
-
-  FUNCTION MAM_SSAlkShadow() RESULT( yes )
-    LOGICAL :: yes
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = ssAlkShadow
-  END FUNCTION MAM_SSAlkShadow
 
   SUBROUTINE MAM_SSAlk( State_Chm, I, J, L, grp, alk, falk )
     TYPE(ChmState), INTENT(IN)  :: State_Chm

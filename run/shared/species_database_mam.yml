@@ -16,6 +16,9 @@
 #   WD_KcScaleFac(3)         interstitial only: convective scavenging scale for
 #                            T < 237 K | 237-258 K | > 258 K, times the
 #                            lognormal activated fraction above 237 K
+#                            One set per mode (internal mixture; register
+#                            #45, devnotes 11.29 G): modes 1-2 [1, 0.5, 1],
+#                            modes 3-4 [1, 1, 1] (most efficient removal)
 #   WD_RainoutEff(3)         interstitial: only (1), the ice-cloud rainout below
 #                            237 K ((2),(3) unused, -999); cloud-borne: all three
 #                            (in-cloud rainout efficiency per temperature range)
@@ -76,7 +79,7 @@ MAMNu3:
   MW_g: 1.0
   MamModId: 3
   MP_SizeResNum: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 MAMNu4:
@@ -113,7 +116,7 @@ MAMSO43:
   MW_g: 96.0
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Black Carbon (present in accumulation, coarse, and PC modes)
@@ -197,7 +200,7 @@ MAMSOA3:
   MW_g: 150.0
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Sea Salt (3 modes) - Note: when MOSAIC is used SSLT tracks sea salt NA (complementing Cl)
@@ -225,7 +228,7 @@ MAMSSLT3:
   MW_g: 22.99
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Dust (3 modes) - when MOSAIC is used, dust is also present in the Aitken mode
@@ -281,7 +284,7 @@ MAMMOM3:
   MW_g: 150.0
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 MAMMOM4:
@@ -290,7 +293,7 @@ MAMMOM4:
   MW_g: 150.0
   MamModId: 4
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Ammonium (3 modes)
@@ -318,7 +321,7 @@ MAMNH43:
   MW_g: 18.04
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Nitrate (3 modes)
@@ -346,7 +349,7 @@ MAMNO33:
   MW_g: 62.00
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # Calcium (3 modes)
@@ -430,7 +433,7 @@ MAMCL3:
   MW_g: 35.45
   MamModId: 3
   MP_SizeResAer: true
-  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
   WD_RainoutEff: [1.0, -999.0, -999.0]
 
 # =============================================================================

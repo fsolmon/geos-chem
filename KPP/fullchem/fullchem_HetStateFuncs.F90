@@ -66,7 +66,7 @@ CONTAINS
                                   MAM_NO3_Coarse_SS,                        &
                                   MAM_SSAlkShadow, MAM_SSAlk,   & ! FAB 11.25.28
                                   MAM_CldHalCB, MAM_CBCl_Fine,              &
-                                  MAM_CBCl_Coarse, MAM_CldUptake  ! FAB 11.25.31
+                                  MAM_CBCl_Coarse                 ! FAB 11.25.31
 #endif
 
   ! Species ID flags
@@ -246,15 +246,19 @@ CONTAINS
     ! molec/cm3); above the tropopause it replaces the STD tracer, so that the
     ! chloride amount sits on the same (MAM) sea-salt area it is divided by.
     ! Bromide and natSurface (UCX NAT nitrate) stay on C().
-    ! FAB (devnotes 11.25.31): with mam_cldchem_halide_cb the in-cloud Cl-
-    ! comes from the cloud-borne pool, troposphere only (MAM is inert above).
+    ! FAB (devnotes 11.25.31): with mam_cldchem_halide_cb (default 0 = rc3)
+    ! the in-cloud Cl- comes from the cloud-borne pool, troposphere only (MAM
+    ! is inert above). Gas HCl is not added: the cloud-water uptake (always on
+    ! since 11.29) has already put the dissolved HCl into the cloud-borne Cl-.
+    ! Tested for Cl- only (C24 hcA, < 2.5 %); to be tested with the Br-/I-
+    ! passengers in the cloud-borne pool (devnotes 11.27, 11.29).
     IF ( MAM_CldHalCB() .AND. State_Met%InTroposphere(I,J,L) ) THEN
        CALL Halide_Conc( I, J, L, H,                                         &
                          ClA     = MAM_Cl_Fine    ( State_Chm, I, J, L ),    &
                          ClC     = MAM_Cl_Coarse  ( State_Chm, I, J, L ),    &
                          ClCbA   = MAM_CBCl_Fine  ( State_Chm, I, J, L ),    &
                          ClCbC   = MAM_CBCl_Coarse( State_Chm, I, J, L ),    &
-                         NoGasCl = MAM_CldUptake()                          )
+                         NoGasCl = .TRUE.                                   )
     ELSE
        CALL Halide_Conc( I, J, L, H,                                         &
                          ClA = MAM_Cl_Fine  ( State_Chm, I, J, L ),          &

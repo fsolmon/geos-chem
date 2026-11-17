@@ -197,7 +197,6 @@ SUBROUTINE MAM_DRIV( Input_Opt,  State_Chm, State_Diag, &
                                       load_pbuf, unload_pbuf
     USE modal_aero_amicphys, only: modal_aero_amicphys_intr
     use mam_opt , only : mam_aero_sw,mam_aero_lw, mamoptdiag
-    USE Mam_Gc_Access_Mod, ONLY : MAM_CldUptake, MAM_CldSO4ByNum   ! FAB 11.25.25-26
     !
 ! !INPUT PARAMETERS:
 !
@@ -479,21 +478,14 @@ CALL load_pbuf( pbuf, lchnk, pcols, &
 !rq vmrcw / qcw are not advected in MAM /CESM
 
       IF (mdo_cloudchem > 0 .and. is_cbsim) then
-        !updating sulfate from aq.chem mass in the cb accumulation mode
-        ! FAB (devnotes 11.25.26): or split over the CB modes by activated
-        ! number (E3SM faqgain_so4), namelist mam_cldchem_so4_bynum
-        IF ( MAM_CldSO4ByNum() ) THEN
-          CALL MAM_CldChem_SO4ByNum( vmrcw, physta%paqso4, deltat, loffset )
-        ELSE
-        l2 = lptr_so4_cw_amode(modeptr_accum) - loffset
-        vmrcw(1:pcols,1:pver,l2) = vmrcw(1:pcols,1:pver,l2) +  &
-                                   physta%paqso4(1:pcols,1:pver)*mwdry/adv_mass(l2)*deltat
-        END IF
+        ! FAB (devnotes 11.25.26; hardwired 11.29): aqueous sulfate split
+        ! over the CB modes by activated number (E3SM faqgain_so4), not all
+        ! into the CB accumulation mode (former default)
+        CALL MAM_CldChem_SO4ByNum( vmrcw, physta%paqso4, deltat, loffset )
 
         ! FAB (devnotes 11.25.25): cloud-water uptake of NH3/HNO3/HCl into
         ! the cloud-borne NH4/NO3/Cl (E3SM setsox, mosaic_aqchem_optaa > 0)
-        IF ( MAM_CldUptake() ) CALL MAM_CldChem_Uptake( vmr, vmrcw,        &
-                                       physta%cld, loffset, State_Grid )
+        CALL MAM_CldChem_Uptake( vmr, vmrcw, physta%cld, loffset, State_Grid )
       END IF
       
 !------------------------------
@@ -1093,7 +1085,7 @@ END IF
 !  CLOUD-FREE (CLDF < CF_clear):  all CB is released, whatever dCLDF.
 !    Needed since CB is vertically diffused in vdiff_mod (FAB 2026-09-28).
 !
-!  CLOUD CYCLING (FAB devnotes 11.25.27, namelist mam_cb_cycle_tau > 0):
+!  CLOUD CYCLING (FAB devnotes 11.25.27, namelist mam_cb_cycle_tau, 2 h):
 !    at any CLDF, a fraction r = 1 - exp(-dt/tau) of the cloud volume is
 !    renewed each step: the cloud evaporates r x CLDF of its volume (CB
 !    fraction r -> interstitial, same mode) and forms the same volume in
@@ -1115,9 +1107,9 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     USE State_Met_Mod,  ONLY : MetState
     USE State_Chm_Mod,  ONLY : ChmState
     USE Species_Mod,    ONLY : SpcConc
-    USE Mam_Gc_Access_Mod, ONLY : MAM_CBCycleTau   ! FAB 11.25.27
     USE Mam_Gc_Access_Mod, ONLY : MAM_ActPhase     ! FAB 2026-10-16
     USE Mam_Gc_Access_Mod, ONLY : MAM_ActFrac      ! FAB 2026-11-02
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CBCycleTau   ! FAB 11.25.27
 
     TYPE(GrdState), INTENT(IN)    :: State_Grid
     TYPE(MetState), INTENT(IN)    :: State_Met
@@ -1155,6 +1147,7 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     END IF
 
     ! FAB (11.25.27): renewed cloud-volume fraction per step
+    ! (namelist mam_cb_cycle_tau [h], default 2, <= 0 = off)
     tau  = MAM_CBCycleTau()
     rcyc = 0.0_fp
     IF ( tau > 0.0_fp ) rcyc = 1.0_fp - EXP( -deltat / ( tau * 3600.0_fp ) )
@@ -1291,12 +1284,13 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
 
     USE modal_aero_initialize_data, only: MAM_init_basics, MAM_ALLOCATE
     USE mam_opt, only: mam_init_opt
-    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access, MAM_CldPH_CB, MAM_CldPH_CaFac, &  ! FAB Step 5, 11.25.23
-                                  MAM_CldUptake, MAM_Init_CldUptake,                  & ! FAB 11.25.25
-                                  MAM_CldSO4ByNum, MAM_CBCycleTau, MAM_SSAlkShadow,  &  ! FAB 11.25.26-28
-                                  MAM_WashCoarseStd, MAM_WashSnow,                    & ! FAB 11.25.29
-                                  MAM_CldHalCB,                                       & ! FAB 11.25.31
-                                  MAM_Set_ActLnSg, MAM_ActLogn                          ! FAB 2026-11-02
+    USE Mam_Gc_Access_Mod, ONLY : MAM_Init_Access,                             & ! FAB Step 5
+                                  MAM_Access_Check,                            & ! FAB 11.29
+                                  MAM_Init_CldUptake,                          & ! FAB 11.25.25
+                                  MAM_SSAlkShadow,                             & ! FAB 11.25.28
+                                  MAM_CBCycleTau, MAM_CldHalCB,                & ! FAB 11.25.27/31
+                                  MAM_WashCoarseStd, MAM_WashSnow,             & ! FAB 11.25.29
+                                  MAM_Set_ActLnSg, MAM_ActLogn                   ! FAB 2026-11-02
     USE modal_aero_data, only: alnsg_amode   ! FAB 2026-11-02
     ! !INPUT PARAMETERS:
 !
@@ -1458,11 +1452,15 @@ END DO
 ! outside the KPP integrator (mam_gc_access_mod). The accessors also self-
 ! initialise on first use, so this is only to keep the cost out of the run loop.
  CALL MAM_Init_Access()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-pH ion source MAM_CLDPH_CB (0 int, 1 CB/FC, 2 int+CB) : ', MAM_CldPH_CB()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-pH Ca2+ factor MAM_CLDPH_CAF : ', MAM_CldPH_CaFac()
+ ! FAB (devnotes 11.29): physics formerly behind namelist switches is
+ ! hardwired; stop if a species it needs is missing or the namelist asks for
+ ! a removed option.
+ IF ( LEN_TRIM( MAM_Access_Check() ) > 0 )                                     &
+   CALL endrun( 'MAM_INIT: ' // TRIM( MAM_Access_Check() ) )
+ ! Cloud chemistry hardwired: cloud pH from CB ions/FC, cloud-water NH3/HNO3/
+ ! HCl uptake into CB, aqueous SO4 split by CB number. Still in &cldchem_input:
+ ! mam_cb_cycle_tau (default 2 h) and mam_cldchem_halide_cb (default 0).
  CALL MAM_Init_CldUptake( State_Grid%NX, State_Grid%NY, State_Grid%NZ )
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: cloud-water NH3/HNO3/HCl uptake into CB (mam_cldchem_uptake) : ', MAM_CldUptake()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: aqueous SO4 split over CB modes by number (mam_cldchem_so4_bynum) : ', MAM_CldSO4ByNum()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: CB cloud-cycling time scale [h] (mam_cb_cycle_tau, <=0 off) : ', MAM_CBCycleTau()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP in-cloud Cl- from cloud-borne Cl- (mam_cldchem_halide_cb, trop only) : ', MAM_CldHalCB()
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALAAL/SALCAL + halogen gate from MOSAIC CaCO3 (mam_ssalk_shadow, trop only) : ', MAM_SSAlkShadow()

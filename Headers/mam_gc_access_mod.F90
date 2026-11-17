@@ -74,12 +74,11 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_SeaSaltMW_Coarse
   PUBLIC :: MAM_Ca_Fine,      MAM_Ca_Coarse
   PUBLIC :: MAM_DustMW,       MAM_SeaSaltMW
-  PUBLIC :: MAM_CldPH_CB,     MAM_CB_Ions
-  PUBLIC :: MAM_CldPH_CaFac
-  PUBLIC :: MAM_CldUptake,    MAM_Init_CldUptake
+  PUBLIC :: MAM_CB_Ions
+  PUBLIC :: MAM_Init_CldUptake
   PUBLIC :: MAM_Set_CldGasFrac, MAM_Get_CldGasFrac
   PUBLIC :: MAM_Set_CldUptkDone, MAM_CldUptkDone
-  PUBLIC :: MAM_CldSO4ByNum
+  PUBLIC :: MAM_Access_Check
   PUBLIC :: MAM_CBCycleTau
   PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
   PUBLIC :: MAM_PhotAer
@@ -108,36 +107,31 @@ MODULE Mam_Gc_Access_Mod
   INTEGER, SAVE :: id_DST (3) = -1   ! MAMDUST1/2/3  dust
   INTEGER, SAVE :: id_CA  (3) = -1   ! MAMCA1/2/3    dust Ca (MOSAIC)
   INTEGER, SAVE :: id_CO3 (3) = -1   ! MAMCO31/2/3   dust carbonate (MOSAIC)
-  ! Cloud-borne counterparts (MAMCB<x><m>), for the cloud-pH option.
+  ! Cloud-borne counterparts (MAMCB<x><m>), for the cloud pH (SET_SO2).
   INTEGER, SAVE :: id_CBSO4 (3) = -1, id_CBNH4(3) = -1, id_CBNO3(3) = -1
   INTEGER, SAVE :: id_CBSSLT(3) = -1, id_CBCL (3) = -1, id_CBCA (3) = -1
-  ! Cloud-pH ion source (env MAM_CLDPH_CB), default 0 = interstitial only;
-  ! 1 = cloud-borne ions / FC (11.25.23); 2 = interstitial + cloud-borne
-  ! with the STD factors 0.7 fine / 1.0 coarse (11.25.24).
-  INTEGER, SAVE :: cldPHMode  = 0
-  ! Sensitivity factor on the MOSAIC Ca2+ seen by the cloud-pH solver (env
-  ! MAM_CLDPH_CAF, default 1). MAM dust is 2 % Ca by mass (5e-4 mol/g), STD
-  ! assumes 2.22e-3 mol/g Ca+Mg -> 4.4 mimics the STD dust cation load.
-  REAL(fp), SAVE :: cldPHCaFac = 1.0_fp
-  ! FAB (devnotes 11.25.25): cloud-water uptake of NH3/HNO3/HCl into the
-  ! cloud-borne NH4/NO3/Cl (E3SM setsox, mosaic_aqchem_optaa > 0), option 1
-  ! only. SET_SO2 stores the in-cloud GAS-PHASE fraction of each total at its
-  ! cloud pH (cldGasFrac(:,:,:,1:3) = NH3, HNO3, HCl; < 0 = no cloud pH this
-  ! step); mam_driv applies the transfer and flags the cell in cldUptkMask,
-  ! which wetscav reads to skip the liquid-cloud rainout of the three gases.
-  LOGICAL,  SAVE :: cldUptk    = .FALSE.
-  ! FAB (devnotes 11.25.26): split the aqueous SO4 (PSO4AQ) over the cloud-
-  ! borne modes by activated number (E3SM faqgain_so4) instead of putting it
-  ! all in accumulation. Namelist mam_cldchem_so4_bynum, independent of mode.
-  LOGICAL,  SAVE :: cldSO4Num  = .FALSE.
-  ! FAB (devnotes 11.25.27): cloud-cycling time scale [h] for the cloud-borne
-  ! pool at constant cloud fraction (namelist mam_cb_cycle_tau; <= 0 = off).
-  REAL(fp), SAVE :: cbCycTau   = 0.0_fp
-  ! FAB (devnotes 11.25.31): in-cloud Cl- of the KPP cloud halogen paths from
-  ! the cloud-borne Cl- (MAMCBCL, CB/FC over the in-cloud LWC, as the cloud
-  ! pH of option 1) instead of the STD convention gas HCl + 0.7 x fine +
-  ! coarse interstitial Cl-. Namelist mam_cldchem_halide_cb; option 1 only.
-  LOGICAL,  SAVE :: cldHalCB   = .FALSE.
+  ! FAB (devnotes 11.25.23-26, hardwired 11.29): MAM cloud chemistry. The
+  ! cloud pH uses the cloud-borne ions / FC; the aqueous SO4 is split over
+  ! the CB modes by number. The cloud-water uptake of NH3/HNO3/HCl into CB
+  ! (E3SM setsox): SET_SO2 stores the in-cloud GAS-PHASE fraction of each
+  ! total at its cloud pH (cldGasFrac(:,:,:,1:3) = NH3, HNO3, HCl; < 0 = no
+  ! cloud pH this step); mam_driv applies the transfer and flags the cell in
+  ! cldUptkMask, which wetscav reads to skip the liquid-cloud rainout of the
+  ! three gases. Removed: the options mam_cldph_mode 0/2, mam_cldph_caf,
+  ! mam_cldchem_uptake 0, mam_cldchem_so4_bynum 0 and all env overrides (tag
+  ! rc3-2026-11); their keys are still accepted in &cldchem_input at the
+  ! rc3 values, any other value stops the run (cldNmlErr).
+  ! Kept in &cldchem_input:
+  !   mam_cb_cycle_tau      CB cloud-cycling time scale [h], default 2
+  !                         (11.25.27; <= 0 = off)
+  !   mam_cldchem_halide_cb in-cloud Cl- of the KPP cloud halogen paths from
+  !                         the cloud-borne Cl- (MAMCBCL / in-cloud LWC)
+  !                         instead of the STD gas HCl + 0.7 fine + coarse
+  !                         interstitial Cl- (11.25.31). Default 0 (= rc3);
+  !                         to test with the Br-/I- passengers (11.27).
+  REAL(fp), SAVE :: cbCycTau  = 2.0_fp
+  LOGICAL,  SAVE :: cldHalCB  = .FALSE.
+  CHARACTER(LEN=120), SAVE :: cldNmlErr = ''
   ! FAB (devnotes 11.25.28): KPP sea-salt alkalinity SALAAL/SALCAL and the
   ! halogen acidity gate f_Alk_SSA/SSC taken from MOSAIC CaCO3 (sea-salt
   ! share) instead of the emitted STD tracers. Namelist group &ssalk_input
@@ -235,16 +229,6 @@ CONTAINS
     CALL CBIds( 'NO3' , id_CBNO3  ) ; CALL CBIds( 'SSLT', id_CBSSLT )
     CALL CBIds( 'CL'  , id_CBCL   ) ; CALL CBIds( 'CA' , id_CBCA  )
 
-    ! FAB (devnotes 11.25.23-25): cloud-chemistry switches, from the group
-    ! &cldchem_input of the MAM run-dir file 'namelist' (optional; defaults
-    ! when the group or the file is absent):
-    !   mam_cldph_mode     = 0 | 1 | 2  cloud-pH ion source (see cldPHMode)
-    !   mam_cldph_caf      = 1.0        factor on Ca2+ seen by the pH solver
-    !   mam_cldchem_uptake = 0 | 1      NH3/HNO3/HCl uptake into CB (mode 1)
-    !   mam_cldchem_so4_bynum = 0 | 1   aqueous SO4 split by CB number
-    !   mam_cb_cycle_tau   = 0.0        CB cloud-cycling time scale [h], 0 off
-    ! The environment variables MAM_CLDPH_CB / MAM_CLDPH_CAF / MAM_CLDUPTK
-    ! still override the namelist (quick tests, older run dirs).
     CALL Read_CldChem_Nml()
     CALL Read_SSAlk_Nml()
     CALL Read_MamDep_Nml()
@@ -252,31 +236,6 @@ CONTAINS
       CHARACTER(LEN=16) :: EnvStr
       INTEGER           :: ios, iv
       REAL(fp)          :: rv
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CLDPH_CB', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 2 ) cldPHMode = iv
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CLDPH_CAF', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) rv
-         IF ( ios == 0 .AND. rv >= 0.0_fp ) cldPHCaFac = rv
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CLDUPTK', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 ) cldUptk = ( iv == 1 )
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CLDSO4NUM', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 ) cldSO4Num = ( iv == 1 )
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CBTAU', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) rv
-         IF ( ios == 0 ) cbCycTau = rv
-      ENDIF
       CALL GET_ENVIRONMENT_VARIABLE( 'MAM_SSALK', EnvStr, STATUS=ios )
       IF ( ios == 0 ) THEN
          READ( EnvStr, *, IOSTAT=ios ) iv
@@ -311,19 +270,15 @@ CONTAINS
     ! The alkalinity shadow needs MOSAIC Na, Ca and CO3 in modes 1-3
     IF ( ANY( id_SSLT <= 0 ) .OR. ANY( id_CA <= 0 ) .OR.                      &
          ANY( id_CO3 <= 0 ) ) ssAlkShadow = .FALSE.
-    ! Options 1 and 2 need every CB ion they read
-    IF ( ANY( id_CBSO4 <= 0 ) .OR. ANY( id_CBNH4 <= 0 ) .OR.                  &
-         ANY( id_CBNO3 <= 0 ) .OR. ANY( id_CBSSLT <= 0 ) .OR.                 &
-         ANY( id_CBCL  <= 0 ) ) cldPHMode = 0
-    ! The uptake is defined on the option-1 convention (CB/FC in-cloud ions)
-    IF ( cldPHMode /= 1 ) cldUptk = .FALSE.
-    ! So are the cloud-borne halides (11.25.31)
-    IF ( cldPHMode /= 1 .OR. ANY( id_CBCL <= 0 ) ) cldHalCB = .FALSE.
 
     isReady = .TRUE.
 
   CONTAINS
 
+    ! &ssalk_input: mam_ssalk_shadow = 0 | 1, mam_ssalk_ca_na, mam_ssalk_a0_na
+    ! (see ssAlkShadow). Own group, own OPEN: absent group = defaults.
+    ! &cldchem_input (see cbCycTau). Removed-option keys are read and must
+    ! keep their rc3 values; absent group or file = defaults.
     SUBROUTINE Read_CldChem_Nml()
       INTEGER  :: ios, iu
       INTEGER  :: mam_cldph_mode, mam_cldchem_uptake, mam_cldchem_so4_bynum
@@ -332,29 +287,27 @@ CONTAINS
       NAMELIST /cldchem_input/ mam_cldph_mode, mam_cldph_caf,               &
                                mam_cldchem_uptake, mam_cldchem_so4_bynum,    &
                                mam_cb_cycle_tau, mam_cldchem_halide_cb
-      mam_cldph_mode        = cldPHMode
-      mam_cldph_caf         = cldPHCaFac
-      mam_cldchem_uptake    = 0
-      mam_cldchem_so4_bynum = 0
-      mam_cb_cycle_tau      = 0.0_fp
+      mam_cldph_mode        = 1
+      mam_cldph_caf         = 1.0_fp
+      mam_cldchem_uptake    = 1
+      mam_cldchem_so4_bynum = 1
+      mam_cb_cycle_tau      = cbCycTau
       mam_cldchem_halide_cb = 0
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
             IOSTAT=ios )
       IF ( ios /= 0 ) RETURN
       READ( iu, NML=cldchem_input, IOSTAT=ios )
       CLOSE( iu )
+      IF ( ios > 0 ) cldNmlErr = 'cannot read &cldchem_input in namelist'
       IF ( ios /= 0 ) RETURN
-      IF ( mam_cldph_mode >= 0 .AND. mam_cldph_mode <= 2 )                   &
-         cldPHMode = mam_cldph_mode
-      IF ( mam_cldph_caf >= 0.0_fp ) cldPHCaFac = mam_cldph_caf
-      cldUptk   = ( mam_cldchem_uptake    == 1 )
-      cldSO4Num = ( mam_cldchem_so4_bynum == 1 )
-      cbCycTau  = mam_cb_cycle_tau
-      cldHalCB  = ( mam_cldchem_halide_cb == 1 )
+      IF ( mam_cldph_mode /= 1 .OR. mam_cldph_caf /= 1.0_fp .OR.             &
+           mam_cldchem_uptake /= 1 .OR. mam_cldchem_so4_bynum /= 1 )         &
+         cldNmlErr = '&cldchem_input asks for a removed option (cldph_mode/' &
+                  // 'caf/uptake/so4_bynum), see devnotes 11.29'
+      cbCycTau = mam_cb_cycle_tau
+      cldHalCB = ( mam_cldchem_halide_cb == 1 )
     END SUBROUTINE Read_CldChem_Nml
 
-    ! &ssalk_input: mam_ssalk_shadow = 0 | 1, mam_ssalk_ca_na, mam_ssalk_a0_na
-    ! (see ssAlkShadow). Own group, own OPEN: absent group = defaults.
     SUBROUTINE Read_SSAlk_Nml()
       INTEGER  :: ios, iu
       INTEGER  :: mam_ssalk_shadow
@@ -424,6 +377,52 @@ CONTAINS
     LOGICAL :: yes
     yes = isReady
   END FUNCTION MAM_Access_Ready
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.29): checks for the hardwired MAM physics; returns a blank
+! string if fine, else the reason MAM_INIT must stop (missing species, or a
+! namelist key asking for a removed option). Replaces the silent fallbacks
+! of the former switches.
+!------------------------------------------------------------------------------
+  FUNCTION MAM_Access_Check() RESULT( msg )
+    CHARACTER(LEN=120) :: msg
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    msg = cldNmlErr
+    IF ( ANY( id_CBSO4 <= 0 ) .OR. ANY( id_CBNH4 <= 0 ) .OR.                  &
+         ANY( id_CBNO3 <= 0 ) .OR. ANY( id_CBSSLT <= 0 ) .OR.                 &
+         ANY( id_CBCL  <= 0 ) )                                               &
+       msg = 'cloud pH needs MAMCB SO4/NH4/NO3/SSLT/CL in modes 1-3'
+  END FUNCTION MAM_Access_Check
+
+  FUNCTION MAM_CBCycleTau() RESULT( tau )
+    REAL(fp) :: tau
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    tau = cbCycTau
+  END FUNCTION MAM_CBCycleTau
+
+  ! FAB (devnotes 11.25.31): cloud-borne halides switch and the cloud-borne
+  ! Cl- per size group (box means, Conc units), fine = modes 1-2, coarse = 3
+  FUNCTION MAM_CldHalCB() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = cldHalCB
+  END FUNCTION MAM_CldHalCB
+
+  FUNCTION MAM_CBCl_Fine( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CBCL(1:2), I, J, L )
+  END FUNCTION MAM_CBCl_Fine
+
+  FUNCTION MAM_CBCl_Coarse( State_Chm, I, J, L ) RESULT( c )
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+    INTEGER,        INTENT(IN) :: I, J, L
+    REAL(fp)                   :: c
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    c = SumPos( State_Chm, id_CBCL(3:3), I, J, L )
+  END FUNCTION MAM_CBCl_Coarse
 
 !------------------------------------------------------------------------------
 ! Sum of the non-negative concentrations of ids(:) in box (I,J,L).
@@ -678,60 +677,22 @@ CONTAINS
   END FUNCTION MAM_SeaSaltMW
 
 !------------------------------------------------------------------------------
-! FAB (devnotes 11.25.23/24): cloud-pH ion source (env MAM_CLDPH_CB).
-! MAM_CldPH_CB returns the mode SET_SO2 uses: 0 interstitial only, 1 cloud-
-! borne ions / FC, 2 interstitial + cloud-borne (STD factors); options 1-2
-! fall back to 0 if a MAMCB ion they need is missing. MAM_CB_Ions returns the
-! cloud-borne ion sums over modes 1-3 (box-mean, ion counts in Conc units),
-! or wfine x (modes 1-2) + mode 3 if wfine is given; Ca is 0 if MAMCBCA is
-! not carried.
+! FAB (devnotes 11.25.23): cloud-borne ion sums over modes 1-3 for the cloud
+! pH (box means, ion counts in Conc units); Ca is 0 if MAMCBCA is not carried.
 !------------------------------------------------------------------------------
-  FUNCTION MAM_CldPH_CB() RESULT( mode )
-    INTEGER :: mode
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    mode = cldPHMode
-  END FUNCTION MAM_CldPH_CB
-
-  ! Cloud-pH Ca2+ sensitivity factor (env MAM_CLDPH_CAF, default 1).
-  FUNCTION MAM_CldPH_CaFac() RESULT( fac )
-    REAL(fp) :: fac
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    fac = cldPHCaFac
-  END FUNCTION MAM_CldPH_CaFac
-
-  SUBROUTINE MAM_CB_Ions( State_Chm, I, J, L, so4, nh4, no3, na, cl, ca,    &
-                          wfine )
+  SUBROUTINE MAM_CB_Ions( State_Chm, I, J, L, so4, nh4, no3, na, cl, ca )
     TYPE(ChmState),     INTENT(IN)  :: State_Chm
     INTEGER,            INTENT(IN)  :: I, J, L
     REAL(fp),           INTENT(OUT) :: so4, nh4, no3, na, cl, ca
-    REAL(fp), OPTIONAL, INTENT(IN)  :: wfine
-    REAL(fp)                        :: w
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    w = 1.0_fp
-    IF ( PRESENT( wfine ) ) w = wfine
-    so4 = w * SumPos( State_Chm, id_CBSO4 (1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBSO4 (3:3), I, J, L )
-    nh4 = w * SumPos( State_Chm, id_CBNH4 (1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBNH4 (3:3), I, J, L )
-    no3 = w * SumPos( State_Chm, id_CBNO3 (1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBNO3 (3:3), I, J, L )
-    na  = w * SumPos( State_Chm, id_CBSSLT(1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBSSLT(3:3), I, J, L )
-    cl  = w * SumPos( State_Chm, id_CBCL  (1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBCL  (3:3), I, J, L )
-    ca  = w * SumPos( State_Chm, id_CBCA  (1:2), I, J, L )                   &
-        +     SumPos( State_Chm, id_CBCA  (3:3), I, J, L )
+    so4 = SumPos( State_Chm, id_CBSO4 , I, J, L )
+    nh4 = SumPos( State_Chm, id_CBNH4 , I, J, L )
+    no3 = SumPos( State_Chm, id_CBNO3 , I, J, L )
+    na  = SumPos( State_Chm, id_CBSSLT, I, J, L )
+    cl  = SumPos( State_Chm, id_CBCL  , I, J, L )
+    ca  = SumPos( State_Chm, id_CBCA  , I, J, L )
   END SUBROUTINE MAM_CB_Ions
 
-!------------------------------------------------------------------------------
-! FAB (devnotes 11.25.25): cloud-water uptake of NH3/HNO3/HCl into the cloud-
-! borne pool. MAM_CldUptake: switch (namelist mam_cldchem_uptake, option 1
-! only). MAM_Init_CldUptake allocates the per-cell store (called by MAM_INIT
-! before any SET_SO2). SET_SO2 writes the in-cloud gas-phase fractions at its
-! cloud pH (MAM_Set_CldGasFrac, ok=.FALSE. clears the cell); mam_driv reads
-! and consumes them (MAM_Get_CldGasFrac) and records where it transferred
-! (MAM_Set_CldUptkDone), for wetscav (MAM_CldUptkDone).
-!------------------------------------------------------------------------------
 !------------------------------------------------------------------------------
 ! FAB (devnotes 11.25.28): sea-salt alkalinity from MOSAIC carbonate.
 ! MAM_SSAlkShadow: switch (namelist mam_ssalk_shadow, env MAM_SSALK).
@@ -821,30 +782,6 @@ CONTAINS
     f = 0.5_fp * ERFC( x )
   END FUNCTION MAM_ActFrac
 
-  ! FAB (devnotes 11.25.31): cloud-borne halides switch and the cloud-borne
-  ! Cl- per size group (box means, Conc units), fine = modes 1-2, coarse = 3
-  FUNCTION MAM_CldHalCB() RESULT( yes )
-    LOGICAL :: yes
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = cldHalCB
-  END FUNCTION MAM_CldHalCB
-
-  FUNCTION MAM_CBCl_Fine( State_Chm, I, J, L ) RESULT( c )
-    TYPE(ChmState), INTENT(IN) :: State_Chm
-    INTEGER,        INTENT(IN) :: I, J, L
-    REAL(fp)                   :: c
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    c = SumPos( State_Chm, id_CBCL(1:2), I, J, L )
-  END FUNCTION MAM_CBCl_Fine
-
-  FUNCTION MAM_CBCl_Coarse( State_Chm, I, J, L ) RESULT( c )
-    TYPE(ChmState), INTENT(IN) :: State_Chm
-    INTEGER,        INTENT(IN) :: I, J, L
-    REAL(fp)                   :: c
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    c = SumPos( State_Chm, id_CBCL(3:3), I, J, L )
-  END FUNCTION MAM_CBCl_Coarse
-
   FUNCTION MAM_SSAlkShadow() RESULT( yes )
     LOGICAL :: yes
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
@@ -874,28 +811,16 @@ CONTAINS
     falk  = MIN( alk / ( ssA0Na * na ), 1.0_fp )
   END SUBROUTINE MAM_SSAlk
 
-  FUNCTION MAM_CBCycleTau() RESULT( tau )
-    REAL(fp) :: tau
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    tau = cbCycTau
-  END FUNCTION MAM_CBCycleTau
-
-  FUNCTION MAM_CldSO4ByNum() RESULT( yes )
-    LOGICAL :: yes
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = cldSO4Num
-  END FUNCTION MAM_CldSO4ByNum
-
-  FUNCTION MAM_CldUptake() RESULT( yes )
-    LOGICAL :: yes
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = cldUptk .AND. ALLOCATED( cldGasFrac )
-  END FUNCTION MAM_CldUptake
-
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.25): cloud-water uptake store. MAM_Init_CldUptake
+! allocates it (MAM_INIT, before any SET_SO2). SET_SO2 writes the in-cloud
+! gas-phase fractions at its cloud pH (MAM_Set_CldGasFrac, ok=.FALSE. clears
+! the cell); mam_driv consumes them (MAM_Get_CldGasFrac) and records where it
+! transferred (MAM_Set_CldUptkDone), for wetscav (MAM_CldUptkDone).
+!------------------------------------------------------------------------------
   SUBROUTINE MAM_Init_CldUptake( NX, NY, NZ )
     INTEGER, INTENT(IN) :: NX, NY, NZ
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    IF ( .NOT. cldUptk .OR. ALLOCATED( cldGasFrac ) ) RETURN
+    IF ( ALLOCATED( cldGasFrac ) ) RETURN
     ALLOCATE( cldGasFrac( NX, NY, NZ, 3 ), cldUptkMask( NX, NY, NZ ) )
     cldGasFrac  = -1.0_fp
     cldUptkMask = .FALSE.

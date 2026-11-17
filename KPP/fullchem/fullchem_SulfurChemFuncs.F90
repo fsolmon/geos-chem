@@ -936,9 +936,7 @@ CONTAINS
                                   MAM_Cl_Fine,  MAM_Cl_Coarse,              &
                                   MAM_Ca_Fine,  MAM_Ca_Coarse,              &
                                   MAM_DustMW,   MAM_SeaSaltMW,            &
-                                  MAM_CldPH_CB, MAM_CB_Ions,               &
-                                  MAM_CldPH_CaFac,                         &
-                                  MAM_CldUptake, MAM_Set_CldGasFrac
+                                  MAM_CB_Ions,  MAM_Set_CldGasFrac
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -1077,7 +1075,7 @@ CONTAINS
 #ifdef MOSAIC_SPECIES
     ! FAB (11.25.25): no cloud-water uptake in this cell unless set below
     cbUsed = .FALSE.
-    IF ( MAM_CldUptake() ) CALL MAM_Set_CldGasFrac( I, J, L, .FALSE. )
+    CALL MAM_Set_CldGasFrac( I, J, L, .FALSE. )
 #endif
     State_Chm%HSO3_aq(I,J,L)    = 1.0e-32_fp
     State_Chm%SO3_aq(I,J,L)     = 1.0e-32_fp
@@ -1381,51 +1379,24 @@ CONTAINS
        GNO3 = Spc(id_HNO3)%Conc(I,J,L) * CNVFAC ! For Fahey & Pandis decision algorithm
 
 #ifdef MOSAIC_SPECIES
-       ! FAB (devnotes 11.25.23): optional cloud pH from the CLOUD-BORNE ions
-       ! (env MAM_CLDPH_CB=1, default 0). MAMCB* ARE the droplet contents,
-       ! so the STD convention above (interstitial x 0.7 fine, x 1.0 coarse)
-       ! is replaced by the cloud-borne sums over all modes. MAMCB* are box
-       ! means living only in the cloudy fraction, so the in-cloud amount is
-       ! CB/FC; gases (NH3, HNO3, HCl) stay box-mean, assumed uniform. If the
-       ! box holds no cloud-borne ions yet (cloud just formed, MAM activation
-       ! not run), the interstitial set above is kept. HMSc is unchanged.
-       IF ( MAM_CldPH_CB() == 1 ) THEN
-          CALL MAM_CB_Ions( State_Chm, I, J, L,                              &
-                            cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa )
-          IF ( cbSO4 + cbNH4 + cbNO3 + cbNa + cbCl + cbCa > 0.0_fp ) THEN
-             SO4nss = 1.e+3_fp * cbSO4 / ( FC * LWC * AVO ) ! mcl/cm3 -> mol/L
-             TNA    = 1.e+3_fp * cbNa  / ( FC * LWC * AVO )
-             TDCA   = 1.e+3_fp * cbCa  / ( FC * LWC * AVO )
-             TNH3   = ( cbNH4 / FC + Spc(id_NH3 )%Conc(I,J,L) ) * CNVFAC
-             CL     = ( cbCl  / FC + Spc(id_HCL )%Conc(I,J,L) ) * CNVFAC
-             TNO3   = ( cbNO3 / FC + Spc(id_HNO3)%Conc(I,J,L) ) * CNVFAC
-             cbUsed = .TRUE.
-          ENDIF
+       ! FAB (devnotes 11.25.23-24; hardwired 11.29): cloud pH from the
+       ! CLOUD-BORNE ions. MAMCB* are the droplet contents, box means living
+       ! in the cloudy fraction, so the in-cloud amount is CB/FC; gases (NH3,
+       ! HNO3, HCl) stay box-mean. If the box holds no cloud-borne ions yet
+       ! (cloud just formed), the interstitial set above is kept. HMSc is
+       ! unchanged. (Former options: interstitial only; int + CB with the STD
+       ! 0.7/1.0 factors; Ca2+ factor -- see tag rc3-2026-11.)
+       CALL MAM_CB_Ions( State_Chm, I, J, L,                                 &
+                         cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa )
+       IF ( cbSO4 + cbNH4 + cbNO3 + cbNa + cbCl + cbCa > 0.0_fp ) THEN
+          SO4nss = 1.e+3_fp * cbSO4 / ( FC * LWC * AVO ) ! mcl/cm3 -> mol/L
+          TNA    = 1.e+3_fp * cbNa  / ( FC * LWC * AVO )
+          TDCA   = 1.e+3_fp * cbCa  / ( FC * LWC * AVO )
+          TNH3   = ( cbNH4 / FC + Spc(id_NH3 )%Conc(I,J,L) ) * CNVFAC
+          CL     = ( cbCl  / FC + Spc(id_HCL )%Conc(I,J,L) ) * CNVFAC
+          TNO3   = ( cbNO3 / FC + Spc(id_HNO3)%Conc(I,J,L) ) * CNVFAC
+          cbUsed = .TRUE.
        ENDIF
-
-       ! FAB (devnotes 11.25.24): option 2 (env MAM_CLDPH_CB=2) = the STD
-       ! convention applied to the TOTAL MAM aerosol. STD has one tracer per
-       ! species, which already holds the in-cloud sulfate, so its "0.7 x SO4"
-       ! is 0.7 of interstitial + cloud-borne in MAM terms. The cloud-borne
-       ! ions, weighted 0.7 fine (modes 1-2) / 1.0 coarse (mode 3), are added
-       ! to the interstitial ones set above -> 0.7 x (int + CB) fine,
-       ! 1.0 x (int + CB) coarse. Grid means over in-cloud LWC as in STD,
-       ! no division by FC.
-       IF ( MAM_CldPH_CB() == 2 ) THEN
-          CALL MAM_CB_Ions( State_Chm, I, J, L,                              &
-                            cbSO4, cbNH4, cbNO3, cbNa, cbCl, cbCa,           &
-                            wfine=0.7_fp )
-          SO4nss = SO4nss + 1.e+3_fp * cbSO4 / ( LWC * AVO ) ! mcl/cm3 -> mol/L
-          TNA    = TNA    + 1.e+3_fp * cbNa  / ( LWC * AVO )
-          TDCA   = TDCA   + 1.e+3_fp * cbCa  / ( LWC * AVO )
-          TNH3   = TNH3   + cbNH4 * CNVFAC
-          CL     = CL     + cbCl  * CNVFAC
-          TNO3   = TNO3   + cbNO3 * CNVFAC
-       ENDIF
-
-       ! FAB (devnotes 11.25.24): sensitivity factor on Ca2+ in the cloud-pH
-       ! solver only (env MAM_CLDPH_CAF, default 1; 4.4 = STD dust Ca+Mg load).
-       TDCA = TDCA * MAM_CldPH_CaFac()
 #endif
 
        ! Calculate cloud pH
@@ -1439,14 +1410,14 @@ CONTAINS
             * State_Met%QL(I,J,L)
 
 #ifdef MOSAIC_SPECIES
-       ! FAB (devnotes 11.25.25): cloud-water uptake option (E3SM setsox with
+       ! FAB (devnotes 11.25.25): cloud-water uptake (E3SM setsox with
        ! mosaic_aqchem_optaa > 0). Store the in-cloud GAS-PHASE fraction of
        ! the NH3, HNO3 and HCl totals at this cloud pH, with the Henry and
        ! dissociation constants GET_HPLUS used (CldGasFrac). mam_driv moves
        ! FC x (gas - frac x (gas + CB/FC)) between gas and the cloud-borne
        ! NH4/NO3/Cl at its next call, so the CB pool reaches the equilibrium
-       ! this solver assumed. Option 1 only, i.e. when the CB ions were used.
-       IF ( cbUsed .AND. MAM_CldUptake() ) THEN
+       ! this solver assumed. Only when the CB ions were used.
+       IF ( cbUsed ) THEN
           CALL CldGasFrac( PATM, TK, LWC, HPLUS, xgNH3, xgHNO3, xgHCl )
           CALL MAM_Set_CldGasFrac( I, J, L, .TRUE., xgNH3, xgHNO3, xgHCl )
        ENDIF

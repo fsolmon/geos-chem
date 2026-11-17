@@ -1916,9 +1916,13 @@ END SUBROUTINE Shadow_Distribute
              TC(L)  = TC0(L)
           ENDDO  !L-loop
 
-          ! We know the boundary condition at L = model top
-  !FAB TEST        L     = State_Grid%MaxChemLev
-          L     = State_Grid%NZ
+          ! We know the boundary condition at L = MaxChemLev, the top of the
+          ! loop below (as STD Wet_Settling/GRAV_SETTLING/DRY_SETTLING).
+          ! FAB (devnotes 11.29, register #53): was L = NZ (a test line), so
+          ! level NZ lost its flux to nowhere, levels MaxChemLev..NZ-1 were not
+          ! settled and level MaxChemLev-1 received a flux from a level never
+          ! decremented (spurious source). Above MaxChemLev: no settling.
+          L     = State_Grid%MaxChemLev
           DELZ  = BXHEIGHT(I,J,L)           ![=] meter, model top
           TC(L) = TC(L) / ( 1.d0 + DTCHEM * VTS(L) / DELZ )
 

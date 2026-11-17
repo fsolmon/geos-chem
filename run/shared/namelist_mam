@@ -1,0 +1,88 @@
+! MAM run-directory namelist template (file name in the run directory: namelist)
+! FAB (devnotes 11.29). Values = release candidate rc3 (gcmamosa_c48_rc3).
+! Read by MAMLIB (groups time_input, cntl_input, met_input, chem_input) and by
+! GEOS-Chem mam_gc_access_mod (cldchem_input, ssalk_input, mamdep_input,
+! mamphot_input). A missing GEOS-Chem group or key takes the default shown.
+! Keys of options removed in 11.29 are still accepted at their rc3 values
+! (listed at the end of each group); any other value stops MAM_INIT.
+
+&time_input
+mam_dt         = 1800,
+mam_nstep      = 20,
+/
+&cntl_input
+mdo_mambox     = 0,
+mdo_coldstart  = 1,      ! 1 = initialise MAM from the GC restart tracers (cold start), 0 = warm start
+mdo_gaschem    = 1,
+mdo_cloudchem  = 1,
+mdo_gasaerexch = 1,
+mdo_rename     = 1,
+mdo_newnuc     = 1,
+mdo_coag       = 1,
+alk_closure_p  = 1.0,    ! MOSAIC sea-salt alkalinity size-spread closure exponent (devnotes 11.25.20-21)
+/
+&met_input
+/
+! chem_input: box-model (mdo_mambox = 1) initial state only, not used in GEOS-Chem
+&chem_input
+
+!surface number concentration in #.cm-3 
+!set to low values , vertical profile   
+masstot =   5.9765E+00,  6.2029E-03,  4.9593E+00,  1.3078E-02!
+! mfABCx: mass fraction of species ABC in mode x.
+! 
+! The mass fraction of mom is calculated by
+! 1 - sum(mfABCx). If sum(mfABCx) > 1, an error
+! is issued by the test driver. number of species
+! ABC in each mode x comes from the MAM4 with mom.
+! 
+mfso4 = 0.8, 0.8, 0., 0.
+mfpom = 0.1, 0.1 , 0.,0.8 
+mfsoa = 0.1, 0.2, 0., 0. 
+mfbc  = 0.0, 0. , 0. ,0.2
+mfdst = 0.0, 0. , 0.8, 0.
+mfncl = 0.0, 0. , 0.1, 0.
+mfno3 = 0. , 0. , 0., 0. 
+mfnh4 = 0. , 0., 0., 0.
+mfco3 = 0. , 0., 0., 0.
+mfca  = 0. , 0., 0., 0.
+mfcl  =  0. , 0., 0.2, 0.
+qso2          = 1.e-15,
+qh2so4        = 1.e-15,
+qsoag         = 1.e-15,
+qhno3         = 1.e-15,
+qnh3          = 1.e-15,
+qhcl          = 0.
+/
+&cldchem_input
+mam_cb_cycle_tau      = 2.0,   ! CB cloud-cycling time scale [h], <= 0 = off (11.25.27)
+mam_cldchem_halide_cb = 0,     ! 1 = in-cloud Cl- of KPP cloud halogen paths from CB Cl- (11.25.31); untested with Br/I passengers
+! removed options, rc3 values only:
+mam_cldph_mode        = 1,
+mam_cldph_caf         = 1.0,
+mam_cldchem_uptake    = 1,
+mam_cldchem_so4_bynum = 1,
+/
+&mamdep_input
+mam_act_ss_conv     = 0.5,     ! supersaturation [%] for convective activation (lognormal fm/fn)
+mam_act_ss_cb       = 0.3,     ! supersaturation [%] for cloud-borne activation
+mam_act_fimax       = 0.2,     ! Henning et al. (2004) ice mass fraction cutoff for activation
+mam_cb_vdfog        = 0.006,   ! CB fog-droplet deposition velocity [m/s], 0 = off (11.25.33)
+! removed options, rc3 values only:
+mam_wash_coarse_std = 1,
+mam_wash_snow       = 1,
+mam_rainout_area    = 1,
+mam_act_phase       = 2,
+mam_act_lognormal   = 1,
+/
+&ssalk_input
+mam_ssalk_ca_na  = 0.0551,     ! sea-salt Ca/Na [mol/mol]; must match HEMCO 5010 SSNamf / 5012 SSCamf (11.25.20)
+mam_ssalk_a0_na  = 4.52e-3,    ! emitted sea-salt alkalinity [eq/mol Na]; same HEMCO factors (+ SO4)
+! removed option, rc3 value only:
+mam_ssalk_shadow = 1,
+/
+&mamphot_input
+mam_jnit_fine  = 100.0,        ! fine (modes 1-2) nitrate J/J(HNO3), replaces yml NIT_Jscale in the MAM build
+mam_jnits_ss   = 1.0,          ! coarse nitrate, sea-salt share, replaces yml NITs_Jscale
+mam_jnits_dust = 1.0,          ! coarse nitrate, dust share (11.25.18)
+/

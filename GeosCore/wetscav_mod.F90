@@ -916,24 +916,24 @@ CONTAINS
              F = 0.0_fp
           ELSE
              CALL F_AEROSOL( KC, KcScale, Input_Opt, State_Grid, State_Met, F )
-             IF ( SpcInfo%WD_AerScavEff > 0.0_fp ) THEN
-                ! FAB (2026-11-02): lognormal activated mass fraction fm
-                ! (MAM_ActFrac) at S = mam_act_ss_conv (0.5 %)
-                ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
-                ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
-                ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
-                DO L = 1, State_Grid%NZ
-                DO J = 1, State_Grid%NY
-                DO I = 1, State_Grid%NX
-                   IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
-                   F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
-                      State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
-                      State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
-                      MAM_ActSs2Conv(), 3.7044e-26_fp, .FALSE. )
-                ENDDO
-                ENDDO
-                ENDDO
-             END IF
+             ! FAB (11.29): was gated by WD_AerScavEff > 0 (set to 1 for all
+             ! MAM species, key now unused); the MamModId test above suffices.
+             ! FAB (2026-11-02): lognormal activated mass fraction fm
+             ! (MAM_ActFrac) at S = mam_act_ss_conv (0.5 %)
+             ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
+             ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
+             ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
+             DO L = 1, State_Grid%NZ
+             DO J = 1, State_Grid%NY
+             DO I = 1, State_Grid%NX
+                IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
+                F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
+                   State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
+                   State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
+                   MAM_ActSs2Conv(), 3.7044e-26_fp, .FALSE. )
+             ENDDO
+             ENDDO
+             ENDDO
           END IF
        END IF
 #endif
@@ -973,24 +973,23 @@ CONTAINS
              F = 0.0_fp
           ELSE
              CALL F_AEROSOL( KC, KcScale, Input_Opt, State_Grid, State_Met, F )
-             IF ( SpcInfo%WD_AerScavEff > 0.0_fp ) THEN
-                ! FAB (2026-11-02): lognormal activated number fraction fn
-                ! (MAM_ActFrac) at S = mam_act_ss_conv (0.5 %)
-                ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
-                ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
-                ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
-                DO L = 1, State_Grid%NZ
-                DO J = 1, State_Grid%NY
-                DO I = 1, State_Grid%NX
-                   IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
-                   F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
-                      State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
-                      State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
-                      MAM_ActSs2Conv(), 3.7044e-26_fp, .TRUE. )
-                ENDDO
-                ENDDO
-                ENDDO
-             END IF
+             ! FAB (11.29): no WD_AerScavEff gate (see the mass block)
+             ! FAB (2026-11-02): lognormal activated number fraction fn
+             ! (MAM_ActFrac) at S = mam_act_ss_conv (0.5 %)
+             ! FAB (2026-11-03): liquid/mixed phase only (T >= 237 K). In ice
+             ! (T < 237 K) updraft removal is ice nucleation / crystal capture,
+             ! not CCN activation: whole STD F_AEROSOL (KcScale(1)), as STD.
+             DO L = 1, State_Grid%NZ
+             DO J = 1, State_Grid%NY
+             DO I = 1, State_Grid%NX
+                IF ( State_Met%T(I,J,L) < 237.0_fp ) CYCLE
+                F(I,J,L) = F(I,J,L) * MAM_ActFrac( SpcInfo%MamModId,              &
+                   State_Chm%GCMAM(SpcInfo%MamModId)%hygro(I,J,L),               &
+                   State_Chm%GCMAM(SpcInfo%MamModId)%nudryrad(I,J,L),            &
+                   MAM_ActSs2Conv(), 3.7044e-26_fp, .TRUE. )
+             ENDDO
+             ENDDO
+             ENDDO
           END IF
        END IF
 #endif

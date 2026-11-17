@@ -1,0 +1,781 @@
+#==============================================================================
+# MAM4 (Modal Aerosol Module, MOSAIC) species, GC-MAM build (MOSAIC_SPECIES).
+# Appended to species_database.yml for MAM run directories (as the TOMAS/APM
+# files): cat species_database_mam.yml >> species_database.yml
+# FAB (devnotes 11.25.40.6, 11.29). Source of truth for the MAM species; the
+# run-directory copies before 2026-11-17 are the rc3 block this was built from.
+#
+# Modes (MamModId): 1 accumulation, 2 Aitken, 3 coarse, 4 primary carbon.
+# Interstitial species (MAM_PROP) and their cloud-borne counterparts MAMCB*
+# (MAM_CB_PROP: not advected, no dry deposition, removed by rainout only).
+#
+# Keys the MAM code reads (anything else is ignored; MAM_INIT warns):
+#   MamModId                 mode index 1-4 (required)
+#   MP_SizeResAer / _Num     mass / number species of the mode (one of them)
+#   DD_DustDryDep            dry deposition through DUST_SFCRSII (interstitial)
+#   WD_KcScaleFac(3)         interstitial only: convective scavenging scale for
+#                            T < 237 K | 237-258 K | > 258 K, times the
+#                            lognormal activated fraction above 237 K
+#   WD_RainoutEff(3)         interstitial: only (1), the ice-cloud rainout below
+#                            237 K ((2),(3) unused, -999); cloud-borne: all three
+#                            (in-cloud rainout efficiency per temperature range)
+# Not used under MAM: WD_AerScavEff, WD_CoarseAer, WD_Is_DSTbin (must be
+# false), WD_WashoutRain/SnowPara, all *_Luo keys (LUO_WETDEP is not
+# supported with MAM). Washout of interstitial species is set in code
+# (wetscav_mod: STD coarse formula for mode 3, APM size table x snow ratio
+# otherwise); cloud-borne species have no washout and no convective removal.
+#==============================================================================
+
+# MAM Common Properties
+MAM_PROP: &MAMproperties
+  Is_Advected: true
+  Is_DryDep: true
+  Is_WetDep: true
+  DD_DustDryDep: true
+  Is_Aerosol: true
+  Is_CloudBorne: false
+  Background_VV: 1.e-20
+
+MAM_CB_PROP: &MAMCBproperties
+  Is_Advected: false
+  Is_DryDep: false
+  Is_WetDep: true
+  Is_Aerosol: true
+  Is_CloudBorne: true
+  Background_VV: 1.e-20
+
+# Sulfuric Acid (gas-phase precursor)
+H2SO4:
+  Is_Advected: true
+  FullName: sulfuric acid
+  Is_Gas: true
+  MW_g: 98.0
+
+# Number Concentrations (4 modes)
+MAMNu1:
+  << : *MAMproperties
+  FullName: Aerosol number, Accumulation mode
+  MW_g: 1.0
+  MamModId: 1
+  MP_SizeResNum: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNu2:
+  << : *MAMproperties
+  FullName: Aerosol number, Aitken mode
+  MW_g: 1.0
+  MamModId: 2
+  MP_SizeResNum: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNu3:
+  << : *MAMproperties
+  FullName: Aerosol number, Coarse mode
+  MW_g: 1.0
+  MamModId: 3
+  MP_SizeResNum: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNu4:
+  << : *MAMproperties
+  FullName: Aerosol number, PC mode
+  MW_g: 1.0
+  MamModId: 4
+  MP_SizeResNum: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Sulfate (3 modes)
+MAMSO41:
+  << : *MAMproperties
+  FullName: Sulfate, Accumulation mode
+  MW_g: 96.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSO42:
+  << : *MAMproperties
+  FullName: Sulfate, Aitken mode
+  MW_g: 96.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSO43:
+  << : *MAMproperties
+  FullName: Sulfate, Coarse mode
+  MW_g: 96.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Black Carbon (present in accumulation, coarse, and PC modes)
+MAMBC1:
+  << : *MAMproperties
+  FullName: Black carbon, Accumulation mode
+  MW_g: 12.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMBC3:
+  << : *MAMproperties
+  FullName: Black carbon, Coarse
+  MW_g: 12.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMBC4:
+  << : *MAMproperties
+  FullName: Black carbon, PC mode
+  MW_g: 12.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Particulate Organic Matter (accumulation, coarse, PC modes)
+MAMPOM1:
+  << : *MAMproperties
+  FullName: Particulate organic matter, Accumulation mode
+  MW_g: 12.
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMPOM3:
+  << : *MAMproperties
+  FullName: Particulate organic matter, Accumulation mode
+  MW_g: 12.
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMPOM4:
+  << : *MAMproperties
+  FullName: Particulate organic matter, PC mode
+  MW_g: 12.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Secondary Organic Aerosol (3 modes)
+MAMSOA1:
+  << : *MAMproperties
+  FullName: Secondary organic aerosol, Accumulation mode
+  MW_g: 150.
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSOA2:
+  << : *MAMproperties
+  FullName: Secondary organic aerosol, Aitken mode
+  MW_g: 150.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSOA3:
+  << : *MAMproperties
+  FullName: Secondary organic aerosol, Aitken mode
+  MW_g: 150.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Sea Salt (3 modes) - Note: when MOSAIC is used SSLT tracks sea salt NA (complementing Cl)
+MAMSSLT1:
+  << : *MAMproperties
+  FullName: Sea salt, Accumulation mode
+  MW_g: 22.99
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSSLT2:
+  << : *MAMproperties
+  FullName: Sea salt, Aitken mode
+  MW_g: 22.99
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMSSLT3:
+  << : *MAMproperties
+  FullName: Sea salt, Coarse mode
+  MW_g: 22.99
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Dust (3 modes) - when MOSAIC is used, dust is also present in the Aitken mode
+MAMDUST1:
+  << : *MAMproperties
+  FullName: Dust, Accumulation mode
+  MW_g: 135.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMDUST2:
+  << : *MAMproperties
+  FullName: Dust, Aitken mode
+  MW_g: 135.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMDUST3:
+  << : *MAMproperties
+  FullName: Dust, Coarse mode
+  MW_g: 135.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Marine Organic Matter (4 modes)
+MAMMOM1:
+  << : *MAMproperties
+  FullName: Marine Organic Matter, Accumulation mode
+  MW_g: 150.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMMOM2:
+  << : *MAMproperties
+  FullName: Marine Organic Matter, Aitken mode
+  MW_g: 150.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMMOM3:
+  << : *MAMproperties
+  FullName: Marine Organic Matter, Coarse mode
+  MW_g: 150.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMMOM4:
+  << : *MAMproperties
+  FullName: Marine Organic Matter, Primary Organic carbon
+  MW_g: 150.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Ammonium (3 modes)
+MAMNH41:
+  << : *MAMproperties
+  FullName: Ammonium, Accumulation mode
+  MW_g: 18.04
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNH42:
+  << : *MAMproperties
+  FullName: Ammonium, Aitken mode
+  MW_g: 18.04
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNH43:
+  << : *MAMproperties
+  FullName: Ammonium, Coarse mode
+  MW_g: 18.04
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Nitrate (3 modes)
+MAMNO31:
+  << : *MAMproperties
+  FullName: Nitrate, Accumulation mode
+  MW_g: 62.00
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNO32:
+  << : *MAMproperties
+  FullName: Nitrate, Aitken mode
+  MW_g: 62.00
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMNO33:
+  << : *MAMproperties
+  FullName: Nitrate, Coarse mode
+  MW_g: 62.00
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Calcium (3 modes)
+MAMCA1:
+  << : *MAMproperties
+  FullName: Calcium, Accumulation mode
+  MW_g: 40.08
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCA2:
+  << : *MAMproperties
+  FullName: Calcium, Aitken mode
+  MW_g: 40.08
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCA3:
+  << : *MAMproperties
+  FullName: Calcium, Coarse mode
+  MW_g: 40.08
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Carbonate (3 modes)
+MAMCO31:
+  << : *MAMproperties
+  FullName: Carbonate, Accumulation mode
+  MW_g: 60.01
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCO32:
+  << : *MAMproperties
+  FullName: Carbonate, Aitken mode
+  MW_g: 60.01
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCO33:
+  << : *MAMproperties
+  FullName: Carbonate, Coarse mode
+  MW_g: 60.01
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# Chloride (3 modes)
+MAMCL1:
+  << : *MAMproperties
+  FullName: Chloride, Accumulation mode
+  MW_g: 35.45
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCL2:
+  << : *MAMproperties
+  FullName: Chloride, Aitken mode
+  MW_g: 35.45
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCL3:
+  << : *MAMproperties
+  FullName: Chloride, Coarse mode
+  MW_g: 35.45
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+# =============================================================================
+# MAM Cloud-Borne (CB) tracers — non-advected, wetdep only
+# Concentrations are the qqcw values from amicphys_intr (CF * f_act * M_total).
+# RAINOUT normalises by CLDF to avoid double-counting cloud fraction.
+# WD_RainoutEff [ice, mixed, warm] = [1,1,1]: all CB mass scavenged in-cloud.
+# =============================================================================
+# Number concentrations CB (4 modes)
+MAMCBNu1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne aerosol number, Accumulation mode
+  MW_g: 1.0
+  MamModId: 1
+  MP_SizeResNum: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNu2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne aerosol number, Aitken mode
+  MW_g: 1.0
+  MamModId: 2
+  MP_SizeResNum: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNu3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne aerosol number, Coarse mode
+  MW_g: 1.0
+  MamModId: 3
+  MP_SizeResNum: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNu4:
+  << : *MAMCBproperties
+  FullName: Cloud-borne aerosol number, PC mode
+  MW_g: 1.0
+  MamModId: 4
+  MP_SizeResNum: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Sulfate CB (3 modes)
+MAMCBSO41:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sulfate, Accumulation mode
+  MW_g: 96.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSO42:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sulfate, Aitken mode
+  MW_g: 96.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSO43:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sulfate, Coarse mode
+  MW_g: 96.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Black Carbon CB
+MAMCBBC1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne black carbon, Accumulation mode
+  MW_g: 12.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBBC3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne black carbon, Coarse mode
+  MW_g: 12.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBBC4:
+  << : *MAMCBproperties
+  FullName: Cloud-borne black carbon, PC mode
+  MW_g: 12.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# POM CB
+MAMCBPOM1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne POM, Accumulation mode
+  MW_g: 12.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBPOM3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne POM, Coarse mode
+  MW_g: 12.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBPOM4:
+  << : *MAMCBproperties
+  FullName: Cloud-borne POM, PC mode
+  MW_g: 12.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# SOA CB
+MAMCBSOA1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne SOA, Accumulation mode
+  MW_g: 150.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSOA2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne SOA, Aitken mode
+  MW_g: 150.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSOA3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne SOA, Coarse mode
+  MW_g: 150.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Sea Salt CB
+MAMCBSSLT1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sea salt, Accumulation mode
+  MW_g: 22.99
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSSLT2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sea salt, Aitken mode
+  MW_g: 22.99
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBSSLT3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne sea salt, Coarse mode
+  MW_g: 22.99
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Dust CB
+MAMCBDUST1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne dust, Accumulation mode
+  MW_g: 135.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBDUST2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne dust, Aitken mode
+  MW_g: 135.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBDUST3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne dust, Coarse mode
+  MW_g: 135.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# MOM CB
+MAMCBMOM1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne MOM, Accumulation mode
+  MW_g: 150.0
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBMOM2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne MOM, Aitken mode
+  MW_g: 150.0
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBMOM3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne MOM, Coarse mode
+  MW_g: 150.0
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBMOM4:
+  << : *MAMCBproperties
+  FullName: Cloud-borne MOM, PC mode
+  MW_g: 150.0
+  MamModId: 4
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Ammonium CB
+MAMCBNH41:
+  << : *MAMCBproperties
+  FullName: Cloud-borne ammonium, Accumulation mode
+  MW_g: 18.04
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNH42:
+  << : *MAMCBproperties
+  FullName: Cloud-borne ammonium, Aitken mode
+  MW_g: 18.04
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNH43:
+  << : *MAMCBproperties
+  FullName: Cloud-borne ammonium, Coarse mode
+  MW_g: 18.04
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Nitrate CB
+MAMCBNO31:
+  << : *MAMCBproperties
+  FullName: Cloud-borne nitrate, Accumulation mode
+  MW_g: 62.00
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNO32:
+  << : *MAMCBproperties
+  FullName: Cloud-borne nitrate, Aitken mode
+  MW_g: 62.00
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBNO33:
+  << : *MAMCBproperties
+  FullName: Cloud-borne nitrate, Coarse mode
+  MW_g: 62.00
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Calcium CB
+MAMCBCA1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne calcium, Accumulation mode
+  MW_g: 40.08
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCA2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne calcium, Aitken mode
+  MW_g: 40.08
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCA3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne calcium, Coarse mode
+  MW_g: 40.08
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Carbonate CB
+MAMCBCO31:
+  << : *MAMCBproperties
+  FullName: Cloud-borne carbonate, Accumulation mode
+  MW_g: 60.01
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCO32:
+  << : *MAMCBproperties
+  FullName: Cloud-borne carbonate, Aitken mode
+  MW_g: 60.01
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCO33:
+  << : *MAMCBproperties
+  FullName: Cloud-borne carbonate, Coarse mode
+  MW_g: 60.01
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Chloride CB
+MAMCBCL1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne chloride, Accumulation mode
+  MW_g: 35.45
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCL2:
+  << : *MAMCBproperties
+  FullName: Cloud-borne chloride, Aitken mode
+  MW_g: 35.45
+  MamModId: 2
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBCL3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne chloride, Coarse mode
+  MW_g: 35.45
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]

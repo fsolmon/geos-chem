@@ -1408,6 +1408,9 @@ END DO
      stop
  END IF
 
+! FAB (devnotes 11.25.40.6, 11.29): species-database keys of the MAM species
+ CALL Check_MAM_SpcDB( State_Chm )
+
 ! Build interstitial → CB partner mapping (matched by mamind + modId).
  ALLOCATE(cb_partner(nmamgc))
  cb_partner = -1
@@ -1473,6 +1476,60 @@ END DO
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: lognormal activation, ln(sg) ', REAL( alnsg_amode(1:ntot_amode), fp )
 
 END SUBROUTINE MAM_INIT
+
+!------------------------------------------------------------------------------
+! FAB (devnotes 11.25.40.6, 11.29): check the species-database keys of the MAM
+! species (MamModId > 0) against what the MAM code reads (see the header of
+! run/shared/species_database_mam.yml). Stops on a missing or invalid needed
+! key; warns (root, once per key) on keys that are set but ignored, so that
+! run directories with the pre-11.29 rc3 block keep running.
+!------------------------------------------------------------------------------
+SUBROUTINE Check_MAM_SpcDB( State_Chm )
+
+    USE Precision_Mod,  ONLY : MISSING
+    USE State_Chm_Mod,  ONLY : ChmState
+    USE Species_Mod,    ONLY : Species
+    USE mam_utils,      ONLY : endrun
+
+    TYPE(ChmState), INTENT(IN) :: State_Chm
+
+    TYPE(Species), POINTER :: S
+    INTEGER                :: N
+    INTEGER                :: nAerScav, nCoarse, nKcCB, nRo23
+    CHARACTER(LEN=255)     :: msg
+
+#ifdef LUO_WETDEP
+    CALL endrun( 'MAM_INIT: LUO_WETDEP is not supported with MAM (devnotes 11.29)' )
+#endif
+    nAerScav = 0 ; nCoarse = 0 ; nKcCB = 0 ; nRo23 = 0
+    DO N = 1, State_Chm%nSpecies
+       S => State_Chm%SpcData(N)%Info
+       IF ( S%MamModId <= 0 ) CYCLE
+       msg = ''
+       IF ( S%MamModId > 4 )                                   msg = 'MamModId not in 1-4'
+       IF ( S%MP_SizeResAer .EQV. S%MP_SizeResNum )            msg = 'needs one of MP_SizeResAer / MP_SizeResNum'
+       IF ( S%WD_Is_DSTbin )                                   msg = 'WD_Is_DSTbin must be false'
+       IF ( S%Is_CloudBorne ) THEN
+          IF ( ANY( S%WD_RainoutEff < 0.0_fp ) )               msg = 'needs WD_RainoutEff(1:3) >= 0'
+          IF ( ANY( S%WD_KcScaleFac /= MISSING ) ) nKcCB = nKcCB + 1
+       ELSE
+          IF ( ANY( S%WD_KcScaleFac < 0.0_fp ) )               msg = 'needs WD_KcScaleFac(1:3) >= 0'
+          IF ( S%WD_RainoutEff(1) < 0.0_fp )                   msg = 'needs WD_RainoutEff(1) >= 0'
+          IF ( S%Is_DryDep .AND. .NOT. S%DD_DustDryDep )       msg = 'needs DD_DustDryDep: true'
+          IF ( ANY( S%WD_RainoutEff(2:3) /= MISSING ) ) nRo23 = nRo23 + 1
+       ENDIF
+       IF ( S%WD_AerScavEff /= MISSING ) nAerScav = nAerScav + 1
+       IF ( S%WD_CoarseAer )              nCoarse  = nCoarse  + 1
+       IF ( LEN_TRIM( msg ) > 0 )                                             &
+          CALL endrun( 'MAM_INIT: species_database.yml, ' // TRIM( S%Name ) // ': ' // TRIM( msg ) )
+    ENDDO
+    S => NULL()
+    IF ( masterproc .AND. nAerScav + nCoarse + nKcCB + nRo23 > 0 ) WRITE(*,'(a,4i4,a)')                 &
+       ' MAM_INIT: species_database.yml keys IGNORED for MAM (WD_AerScavEff, WD_CoarseAer, KcScale on CB, '// &
+       'RainoutEff(2:3) on interstitial):', nAerScav, nCoarse, nKcCB, nRo23,                                 &
+       ' species; see run/shared/species_database_mam.yml'
+
+END SUBROUTINE Check_MAM_SpcDB
 
 !------------------------------------------------------------------------------
 ! !IROUTINE: MAM_KPP_Shadow_In

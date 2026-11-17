@@ -1096,10 +1096,9 @@ END IF
 !  On the first call (is_firstcall = .TRUE.) only the CLDF snapshot is stored;
 !  no transfer is performed to avoid a cold-start spike.
 !
-!  PHASE (FAB 2026-10-16, mam_act_phase / env MAM_ACTPHASE = 1): CLDF above
-!    is replaced by the liquid cloud fraction CLDF x QL/(QL+QI) (T ramp
-!    237-258 K where QL+QI ~ 0), so CB follows droplets only (E3SM); a
-!    glaciating cloud releases its CB (Bergeron). Default 0 = CLDF.
+!  PHASE (FAB 2026-10-16/26, hardwired 11.29): CLDF above is the liquid
+!    activating fraction with the Henning cutoff (see Cf_Act), so CB follows
+!    droplets only (E3SM); a glaciating cloud releases its CB (Bergeron).
 !------------------------------------------------------------------------------
 SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcall )
 
@@ -1107,8 +1106,8 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     USE State_Met_Mod,  ONLY : MetState
     USE State_Chm_Mod,  ONLY : ChmState
     USE Species_Mod,    ONLY : SpcConc
-    USE Mam_Gc_Access_Mod, ONLY : MAM_ActPhase     ! FAB 2026-10-16
     USE Mam_Gc_Access_Mod, ONLY : MAM_ActFrac      ! FAB 2026-11-02
+    USE Mam_Gc_Access_Mod, ONLY : MAM_ActSs2CB, MAM_ActFiMax   ! FAB 11.29
     USE Mam_Gc_Access_Mod, ONLY : MAM_CBCycleTau   ! FAB 11.25.27
 
     TYPE(GrdState), INTENT(IN)    :: State_Grid
@@ -1117,32 +1116,31 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     TYPE(SpcConc),  INTENT(INOUT) :: Spc(:)
     LOGICAL,        INTENT(IN)    :: is_firstcall
 
-    ! Köhler constants: A = 2.1e-9 m → 4·A³ = 3.7044e-26 m³; Ss_strat = 0.003
+    ! Köhler constant: A = 2.1e-9 m → 4·A³ = 3.7044e-26 m³. Supersaturation
+    ! S^2 (namelist mam_act_ss_cb, 0.3 %) and Henning cutoff (mam_act_fimax)
+    ! are set below from &mamdep_input (devnotes 11.29).
     REAL(fp), PARAMETER :: A3_x4 = 3.7044e-26_fp   ! 4·(2.1e-9)³  [m³]
-    REAL(fp), PARAMETER :: Ss2_s = 9.0e-6_fp        ! (0.003)²
     ! Below this cloud fraction a box is cloud-free: all CB is released
     REAL(fp), PARAMETER :: CF_clear = 1.0e-3_fp
 
     INTEGER  :: I, J, L, s, s_cb, m
     REAL(fp) :: CF, CF_prev, dCF, f_act, delta
     REAL(fp) :: tau, rcyc, d_ev, d_ac
-    LOGICAL  :: liqOnly
+    REAL(fp) :: Ss2_s, fi_max
 
-    liqOnly = ( MAM_ActPhase() >= 1 )
+    Ss2_s  = MAM_ActSs2CB()
+    fi_max = MAM_ActFiMax()
 
-    ! On first call: snapshot CLDF and return without any transfer.
+    ! On first call: snapshot the activating cloud fraction and return
+    ! without any transfer.
     IF (is_firstcall) THEN
-      IF ( liqOnly ) THEN
-        DO L = 1, State_Grid%NZ
-        DO J = 1, State_Grid%NY
-        DO I = 1, State_Grid%NX
-          CLDF_prev(I,J,L) = Cf_Act( I, J, L )
-        END DO
-        END DO
-        END DO
-      ELSE
-        CLDF_prev(:,:,:) = State_Met%CLDF(:,:,:)
-      END IF
+      DO L = 1, State_Grid%NZ
+      DO J = 1, State_Grid%NY
+      DO I = 1, State_Grid%NX
+        CLDF_prev(I,J,L) = Cf_Act( I, J, L )
+      END DO
+      END DO
+      END DO
       RETURN
     END IF
 
@@ -1156,11 +1154,7 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
     DO J = 1, State_Grid%NY
     DO I = 1, State_Grid%NX
 
-      IF ( liqOnly ) THEN
-        CF    = Cf_Act( I, J, L )
-      ELSE
-        CF    = State_Met%CLDF(I,J,L)
-      END IF
+      CF      = Cf_Act( I, J, L )
       CF_prev = CLDF_prev(I,J,L)
       dCF     = CF - CF_prev
 
@@ -1236,12 +1230,14 @@ SUBROUTINE MAM_ACTIVATE_EVAP( State_Grid, State_Met, State_Chm, Spc, is_firstcal
 
 CONTAINS
 
-    ! Liquid cloud fraction CLDF x QL/(QL+QI); T ramp where no condensate.
-    ! MAM_ActPhase() == 2: Henning et al. (2004) cutoff instead, CLDF x
-    ! max(0, 1 - fi/0.2) with ice mass fraction fi = 1 - fl
+    ! FAB (2026-10-16/26; hardwired 11.29): activating cloud fraction =
+    ! liquid part of CLDF with the Henning et al. (2004) mixed-phase cutoff,
+    ! CLDF x max(0, 1 - fi/fi_max), ice mass fraction fi = QI/(QL+QI) (T ramp
+    ! 237-258 K where no condensate). CB = aerosol in droplets; in glaciating
+    ! or ice cloud it is released (Bergeron). Removed options: whole CLDF,
+    ! liquid fraction without the cutoff (tag rc3-2026-11).
     FUNCTION Cf_Act( II, JJ, LL ) RESULT( cfl )
       INTEGER, INTENT(IN) :: II, JJ, LL
-      REAL(fp), PARAMETER :: fi_max = 0.2_fp
       REAL(fp)            :: cfl, ql, qi, fl
       ql = MAX( State_Met%QL(II,JJ,LL), 0.0_fp )
       qi = MAX( State_Met%QI(II,JJ,LL), 0.0_fp )
@@ -1251,7 +1247,7 @@ CONTAINS
         fl = MIN( 1.0_fp, MAX( 0.0_fp,                                      &
                   ( State_Met%T(II,JJ,LL) - 237.0_fp ) / 21.0_fp ) )
       END IF
-      IF ( MAM_ActPhase() == 2 ) fl = MAX( 0.0_fp, 1.0_fp - ( 1.0_fp - fl ) / fi_max )
+      fl = MAX( 0.0_fp, 1.0_fp - ( 1.0_fp - fl ) / fi_max )
       cfl = State_Met%CLDF(II,JJ,LL) * fl
     END FUNCTION Cf_Act
 
@@ -1288,8 +1284,9 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
                                   MAM_Access_Check,                            & ! FAB 11.29
                                   MAM_Init_CldUptake,                          & ! FAB 11.25.25
                                   MAM_CBCycleTau, MAM_CldHalCB,                & ! FAB 11.25.27/31
-                                  MAM_WashCoarseStd, MAM_WashSnow,             & ! FAB 11.25.29
-                                  MAM_Set_ActLnSg, MAM_ActLogn                   ! FAB 2026-11-02
+                                  MAM_ActSs2Conv, MAM_ActSs2CB,                & ! FAB 11.29
+                                  MAM_ActFiMax, MAM_CBVdFog,                   & ! FAB 11.29
+                                  MAM_Set_ActLnSg                                ! FAB 2026-11-02
     USE modal_aero_data, only: alnsg_amode   ! FAB 2026-11-02
     ! !INPUT PARAMETERS:
 !
@@ -1464,11 +1461,16 @@ END DO
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP in-cloud Cl- from cloud-borne Cl- (mam_cldchem_halide_cb, trop only) : ', MAM_CldHalCB()
  ! Sea-salt alkalinity hardwired (former &ssalk_input mam_ssalk_shadow):
  ! KPP SALAAL/SALCAL + halogen acidity gate from MOSAIC CaCO3, troposphere.
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout coarse mode = STD coarse formula (mam_wash_coarse_std) : ', MAM_WashCoarseStd()
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: washout below 268 K = APM rain x STD fine snow/rain ratio (mam_wash_snow) : ', MAM_WashSnow()
+ ! Wet removal and activation hardwired (former &mamdep_input switches, see
+ ! mam_gc_access_mod): in-cloud-only CB rainout + interstitial ice-cloud
+ ! rainout, STD coarse washout + snow washout, Henning activation cloud
+ ! fraction, lognormal fm/fn. Parameters still in &mamdep_input:
  CALL MAM_Set_ActLnSg( REAL( alnsg_amode(1:ntot_amode), fp ) )
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: activated fraction conv/CB (mam_act_lognormal, 0 ramp, 1 lognormal fm/fn) : ', MAM_ActLogn(), &
-                              ' ln(sg) ', REAL( alnsg_amode(1:ntot_amode), fp )
+ IF ( masterproc ) WRITE(*,'(a,2f7.3,a,f6.3,a,f7.4)') ' MAM_INIT: activation S [%] conv/CB (mam_act_ss_conv/cb):', &
+                              100.0_fp*SQRT( MAM_ActSs2Conv() ), 100.0_fp*SQRT( MAM_ActSs2CB() ),             &
+                              '  Henning fi_max (mam_act_fimax):', MAM_ActFiMax(),                          &
+                              '  CB fog vd [m/s] (mam_cb_vdfog):', MAM_CBVdFog()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: lognormal activation, ln(sg) ', REAL( alnsg_amode(1:ntot_amode), fp )
 
 END SUBROUTINE MAM_INIT
 

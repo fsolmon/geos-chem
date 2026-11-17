@@ -83,10 +83,8 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_SSAlk
-  PUBLIC :: MAM_WashCoarseStd, MAM_WashSnow
-  PUBLIC :: MAM_RainoutArea
-  PUBLIC :: MAM_ActPhase
-  PUBLIC :: MAM_ActLogn,      MAM_Set_ActLnSg, MAM_ActFrac
+  PUBLIC :: MAM_ActSs2Conv,   MAM_ActSs2CB, MAM_ActFiMax, MAM_CBVdFog
+  PUBLIC :: MAM_Set_ActLnSg,  MAM_ActFrac
   PUBLIC :: MAM_Access_Ready
 !
 ! !PRIVATE DATA:
@@ -146,48 +144,30 @@ MODULE Mam_Gc_Access_Mod
   !          = 4.5e-3 eq/mol Na (= 0.069 eq/kg salt, the STD 0.07)
   REAL(fp), SAVE :: ssCaNa      = 0.0551_fp
   REAL(fp), SAVE :: ssA0Na      = 4.52e-3_fp
-  ! FAB (devnotes 11.25.29): washout of MAM interstitial aerosol, namelist
-  ! group &mamdep_input (env MAM_WASHCS / MAM_WASHSNOW override), default off:
-  !   mam_wash_coarse_std = 1  coarse mode uses the STD coarse-aerosol washout
-  !                            (WASHFRAC_COARSE_AEROSOL, rain and snow branches)
-  !                            instead of the APM size-resolved table
-  !   mam_wash_snow       = 1  other modes below 268 K: APM rain rate x the STD
-  !                            fine-aerosol snow/rain ratio (APM gives 0 there)
-  LOGICAL,  SAVE :: washCoarseStd = .FALSE.
-  LOGICAL,  SAVE :: washSnow      = .FALSE.
-  ! FAB (2026-10-15): precipitating area seen by MAM stratiform rainout,
-  ! &mamdep_input mam_rainout_area (env MAM_RAINAREA override):
-  !   0 = legacy: CB in-cloud fraction min(F'/CLDF,1), F' = STD Jacob (2000)
-  !       F' = Q/(K L), L = 1e-6, independent of CLDF (bit-for-bit pre-change)
-  !   1 = Luo-type: CB in-cloud fraction min(1, Q/(K CWC)),
-  !       CWC = Q dt + (QL+QI) rho_air 1e-3, K = 1e-4 + Q/CWC, i.e. the
-  !       met cloud fraction CLDF bounds the raining area (Luo et al. 2019).
-  !       NOT for production: without Luo's TKICE/KINC ice limits it removes
-  !       CB in ice cloud x10-100 too fast (C24 ut3, 2026-10-15)
-  !   2 = STD area (default): CB as legacy, plus interstitial rained out
-  !       over the part of F' outside the cloud, max(F'-CLDF,0)/(1-CLDF)
-  !   3 = option 1 with CWC floored at 1e-6 (the STD L): K <= STD K and the
-  !       in-cloud fraction <= STD F' (test, C24 ut10 2026-10-26)
-  INTEGER,  SAVE :: rainArea      = 2
-  ! FAB (2026-10-16): cloud fraction seen by MAM activation/evaporation
-  ! (MAM_ACTIVATE_EVAP), &mamdep_input mam_act_phase (env MAM_ACTPHASE):
-  !   0 = CLDF (default, bit-for-bit)
-  !   1 = liquid cloud only, CLDF x QL/(QL+QI) (T ramp 237-258 K if QL+QI~0):
-  !       CB = aerosol in droplets (E3SM: activation in liquid cloud); in
-  !       glaciating/ice cloud the CB is released (Bergeron). Meant with
-  !       mam_rainout_area = 1 (CB-only rainout at the Luo in-cloud rate).
-  !   2 = as 1 but with a Henning et al. (2004) mixed-phase cutoff: the
-  !       activating fraction of CLDF falls linearly from 1 (all liquid) to
-  !       0 at ice mass fraction QI/(QL+QI) = 0.2 (test, C24 ut10 2026-10-26)
-  INTEGER,  SAVE :: actPhase      = 0
-  ! FAB (2026-11-02): activated fraction used for MAM convective scavenging
-  ! (wetscav COMPUTE_F) and CB activation (MAM_ACTIVATE_EVAP),
-  ! &mamdep_input mam_act_lognormal (env MAM_ACTLOGN), see MAM_ActFrac:
-  !   0 = legacy ramp MIN(1,(Dgn/Dc)^3) on mass and number (default,
-  !       bit-for-bit)
-  !   1 = lognormal fraction of the mode above Dc: fm (mass) / fn (number),
-  !       E3SM-like (Abdul-Razzak & Ghan 2000 form at fixed S)
-  INTEGER,  SAVE :: actLogn       = 0
+  ! FAB (devnotes 11.25.29, 11.25.36-40; hardwired 11.29): MAM wet removal
+  ! and activation, rc3 choices fixed in code (wetscav_mod, mam_driv_mod):
+  !  - washout: coarse mode with the STD coarse-aerosol formula, other modes
+  !    APM table, x the STD fine snow/rain ratio below 268 K
+  !  - stratiform rainout: CB only, in-cloud fraction min(1, Q/(K CWC)),
+  !    CWC = Q dt + (QL+QI) rho 1e-3 (Luo-type, CLDF bounds the raining
+  !    area); interstitial rained out like STD in ice cloud (T < 237 K)
+  !  - activation cloud fraction: liquid part of CLDF with the Henning et al.
+  !    (2004) cutoff (none at ice mass fraction >= actFiMax)
+  !  - activated fraction: lognormal fm (mass) / fn (number) above Dc
+  ! Removed: rainout areas 0 (legacy), 2 (STD area), 3 (CWC floor); act phase
+  ! 0/1; the (Dgn/Dc)^3 ramp; washout switches off; env MAM_WASHCS,
+  ! MAM_WASHSNOW, MAM_RAINAREA, MAM_ACTPHASE, MAM_ACTLOGN, MAM_CB_VDFOG
+  ! (tag rc3-2026-11). Their &mamdep_input keys are still read and must hold
+  ! the rc3 values (else nmlErr). Parameters kept in &mamdep_input:
+  !   mam_act_ss_conv  supersaturation [%] for convective activation  (0.5)
+  !   mam_act_ss_cb    supersaturation [%] for CB activation          (0.3)
+  !   mam_act_fimax    Henning ice mass fraction cutoff [1]            (0.2)
+  !   mam_cb_vdfog     CB fog-droplet deposition velocity [m/s] (vdiff,
+  !                    11.25.33; 0 = off)                              (0.006)
+  REAL(fp), SAVE :: actSs2Conv    = 2.5e-5_fp    ! (S [-])^2, S = 0.5 %
+  REAL(fp), SAVE :: actSs2CB      = 9.0e-6_fp    ! (S [-])^2, S = 0.3 %
+  REAL(fp), SAVE :: actFiMax      = 0.2_fp
+  REAL(fp), SAVE :: cbVdFog       = 0.006_fp
   REAL(fp), SAVE :: actLnSg(4)    = 0.0_fp   ! ln(sigma_g) per mode (MAM_INIT)
   REAL(fp), SAVE, ALLOCATABLE :: cldGasFrac(:,:,:,:)
   LOGICAL,  SAVE, ALLOCATABLE :: cldUptkMask(:,:,:)
@@ -234,36 +214,6 @@ CONTAINS
     CALL Read_CldChem_Nml()
     CALL Read_SSAlk_Nml()
     CALL Read_MamDep_Nml()
-    BLOCK
-      CHARACTER(LEN=16) :: EnvStr
-      INTEGER           :: ios, iv
-      REAL(fp)          :: rv
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_WASHCS', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 ) washCoarseStd = ( iv == 1 )
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_WASHSNOW', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 ) washSnow = ( iv == 1 )
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_RAINAREA', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 3 ) rainArea = iv
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_ACTPHASE', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 2 ) actPhase = iv
-      ENDIF
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_ACTLOGN', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) iv
-         IF ( ios == 0 .AND. iv >= 0 .AND. iv <= 1 ) actLogn = iv
-      ENDIF
-    END BLOCK
     isReady = .TRUE.
 
   CONTAINS
@@ -322,36 +272,47 @@ CONTAINS
       IF ( mam_ssalk_a0_na > 0.0_fp ) ssA0Na = mam_ssalk_a0_na
     END SUBROUTINE Read_SSAlk_Nml
 
-    ! &mamdep_input: mam_wash_coarse_std, mam_wash_snow (see washCoarseStd),
-    ! mam_rainout_area (see rainArea), mam_act_phase (see actPhase),
-    ! mam_act_lognormal (see actLogn).
-    ! Own group, own OPEN: absent group = defaults (washout off, area 2).
+    ! &mamdep_input (see actSs2Conv). Removed-option keys are read and must
+    ! keep their rc3 values; absent group or file = defaults.
     SUBROUTINE Read_MamDep_Nml()
-      INTEGER :: ios, iu
-      INTEGER :: mam_wash_coarse_std, mam_wash_snow, mam_rainout_area
-      INTEGER :: mam_act_phase, mam_act_lognormal
+      INTEGER  :: ios, iu
+      INTEGER  :: mam_wash_coarse_std, mam_wash_snow, mam_rainout_area
+      INTEGER  :: mam_act_phase, mam_act_lognormal
+      REAL(fp) :: mam_act_ss_conv, mam_act_ss_cb, mam_act_fimax, mam_cb_vdfog
       NAMELIST /mamdep_input/ mam_wash_coarse_std, mam_wash_snow,            &
                               mam_rainout_area, mam_act_phase,               &
-                              mam_act_lognormal
-      mam_wash_coarse_std = 0
-      mam_wash_snow       = 0
-      mam_rainout_area    = rainArea
-      mam_act_phase       = actPhase
-      mam_act_lognormal   = actLogn
+                              mam_act_lognormal, mam_act_ss_conv,            &
+                              mam_act_ss_cb, mam_act_fimax, mam_cb_vdfog
+      mam_wash_coarse_std = 1
+      mam_wash_snow       = 1
+      mam_rainout_area    = 1
+      mam_act_phase       = 2
+      mam_act_lognormal   = 1
+      mam_act_ss_conv     = 0.5_fp
+      mam_act_ss_cb       = 0.3_fp
+      mam_act_fimax       = actFiMax
+      mam_cb_vdfog        = cbVdFog
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
             IOSTAT=ios )
       IF ( ios /= 0 ) RETURN
       READ( iu, NML=mamdep_input, IOSTAT=ios )
       CLOSE( iu )
+      IF ( ios > 0 ) nmlErr = 'cannot read &mamdep_input in namelist'
       IF ( ios /= 0 ) RETURN
-      washCoarseStd = ( mam_wash_coarse_std == 1 )
-      washSnow      = ( mam_wash_snow       == 1 )
-      IF ( mam_rainout_area >= 0 .AND. mam_rainout_area <= 3 )               &
-         rainArea   = mam_rainout_area
-      IF ( mam_act_phase >= 0 .AND. mam_act_phase <= 2 )                     &
-         actPhase   = mam_act_phase
-      IF ( mam_act_lognormal >= 0 .AND. mam_act_lognormal <= 1 )             &
-         actLogn    = mam_act_lognormal
+      IF ( mam_wash_coarse_std /= 1 .OR. mam_wash_snow /= 1 .OR.              &
+           mam_rainout_area /= 1 .OR. mam_act_phase /= 2 .OR.                 &
+           mam_act_lognormal /= 1 )                                           &
+         nmlErr = '&mamdep_input asks for a removed option (wash/rainout_' &
+                // 'area/act_phase/act_lognormal), see devnotes 11.29'
+      IF ( mam_act_ss_conv <= 0.0_fp .OR. mam_act_ss_cb <= 0.0_fp .OR.        &
+           mam_act_fimax   <= 0.0_fp .OR. mam_cb_vdfog  <  0.0_fp )           &
+         nmlErr = '&mamdep_input: act_ss_conv/act_ss_cb/act_fimax must be '  &
+                // '> 0 and cb_vdfog >= 0'
+      ! Supersaturations given in %; the code uses S^2 (S as a fraction)
+      actSs2Conv = ( mam_act_ss_conv / 100.0_fp )**2
+      actSs2CB   = ( mam_act_ss_cb   / 100.0_fp )**2
+      actFiMax   = mam_act_fimax
+      cbVdFog    = mam_cb_vdfog
     END SUBROUTINE Read_MamDep_Nml
 
     SUBROUTINE CBIds( ion, ids )
@@ -701,39 +662,30 @@ CONTAINS
 ! (ssCaNa x Na, Na conserved) / total Ca, i.e. carbonate apportioned by Ca
 ! source (both are titrated together by MOSAIC). Pure, thread-safe.
 !------------------------------------------------------------------------------
-  ! FAB (devnotes 11.25.29): washout switches for MAM interstitial aerosol
-  FUNCTION MAM_WashCoarseStd() RESULT( yes )
-    LOGICAL :: yes
+  ! FAB (devnotes 11.29): &mamdep_input parameters (see actSs2Conv)
+  FUNCTION MAM_ActSs2Conv() RESULT( v )
+    REAL(fp) :: v
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = washCoarseStd
-  END FUNCTION MAM_WashCoarseStd
+    v = actSs2Conv
+  END FUNCTION MAM_ActSs2Conv
 
-  FUNCTION MAM_WashSnow() RESULT( yes )
-    LOGICAL :: yes
+  FUNCTION MAM_ActSs2CB() RESULT( v )
+    REAL(fp) :: v
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    yes = washSnow
-  END FUNCTION MAM_WashSnow
+    v = actSs2CB
+  END FUNCTION MAM_ActSs2CB
 
-  ! FAB (2026-10-15): stratiform rainout area option (see rainArea)
-  FUNCTION MAM_RainoutArea() RESULT( opt )
-    INTEGER :: opt
+  FUNCTION MAM_ActFiMax() RESULT( v )
+    REAL(fp) :: v
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    opt = rainArea
-  END FUNCTION MAM_RainoutArea
+    v = actFiMax
+  END FUNCTION MAM_ActFiMax
 
-  ! FAB (2026-10-16): activation cloud-fraction option (see actPhase)
-  FUNCTION MAM_ActPhase() RESULT( opt )
-    INTEGER :: opt
+  FUNCTION MAM_CBVdFog() RESULT( v )
+    REAL(fp) :: v
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    opt = actPhase
-  END FUNCTION MAM_ActPhase
-
-  ! FAB (2026-11-02): activated-fraction option (see actLogn)
-  FUNCTION MAM_ActLogn() RESULT( opt )
-    INTEGER :: opt
-    IF ( .NOT. isReady ) CALL MAM_Init_Access()
-    opt = actLogn
-  END FUNCTION MAM_ActLogn
+    v = cbVdFog
+  END FUNCTION MAM_CBVdFog
 
   ! FAB (2026-11-02): ln(sigma_g) of the MAM modes, set in MAM_INIT from
   ! alnsg_amode (modal_aero_data is not visible from Headers/)
@@ -747,8 +699,9 @@ CONTAINS
   ! FAB (2026-11-02): kappa-Koehler activated fraction of mode m at fixed
   ! supersaturation, Ss2 = (ln S)^2, A3_x4 = 4 A^3 [m3], rn = number-median
   ! dry radius [m]. Critical dry diameter Dc^3 = 4A^3 / (27 kappa (ln S)^2).
-  !   actLogn 0: legacy ramp MIN(1, (Dgn/Dc)^3), same for mass and number
-  !   actLogn 1: lognormal fraction above Dc,
+  ! Lognormal fraction above Dc (hardwired 11.29; the former (Dgn/Dc)^3 ramp,
+  ! applied to mass and number alike, is kept only as a guard for a mode
+  ! index outside 1-4):
   !     fn = 0.5 erfc( ln(Dc/Dgn) / (sqrt2 ln sg) )
   !     fm = 0.5 erfc( ln(Dc/Dgn) / (sqrt2 ln sg) - 3 ln sg / sqrt2 )
   FUNCTION MAM_ActFrac( m, kappa, rn, Ss2, A3_x4, isNum ) RESULT( f )
@@ -758,7 +711,7 @@ CONTAINS
     REAL(fp)             :: f
     REAL(fp)             :: lnsg, Dgn, Dc, x
 
-    IF ( actLogn == 0 .OR. m < 1 .OR. m > SIZE( actLnSg ) ) THEN
+    IF ( m < 1 .OR. m > SIZE( actLnSg ) ) THEN
        f = MIN( 1.0_fp, kappa * 27.0_fp * ( 2.0_fp * rn )**3 * Ss2 / A3_x4 )
        RETURN
     ENDIF

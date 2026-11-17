@@ -1593,6 +1593,9 @@ CONTAINS
     USE Input_Opt_Mod,  ONLY : OptInput
     USE State_Chm_Mod,  ONLY : ChmState
     USE State_Grid_Mod, ONLY : GrdState
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
+    USE Mam_Gc_Access_Mod, ONLY : MAM_CBVdFog   ! FAB 11.29
+#endif
 !
 ! !INPUT PARAMETERS:
 !
@@ -1656,15 +1659,10 @@ CONTAINS
        ENDIF
     ENDDO
 
-    ! CB fog-droplet deposition velocity [m/s] (devnotes 11.25.33): default
-    ! 0.006 m/s; env MAM_CB_VDFOG overrides it (MAM_CB_VDFOG=0 turns it off).
-    vdFogCB = 0.006_fp
-    CALL GET_ENVIRONMENT_VARIABLE( 'MAM_CB_VDFOG', EnvStr, STATUS=ios )
-    IF ( ios == 0 ) THEN
-       READ( EnvStr, *, IOSTAT=ios ) vdFogCB
-       IF ( ios /= 0 ) vdFogCB = 0.006_fp
-    ENDIF
-    vdFogCB = MAX( vdFogCB, 0.0_fp )
+    ! CB fog-droplet deposition velocity [m/s] (devnotes 11.25.33): MAM
+    ! namelist &mamdep_input mam_cb_vdfog, default 0.006 m/s, 0 = off
+    ! (env MAM_CB_VDFOG removed, devnotes 11.29).
+    vdFogCB = MAX( MAM_CBVdFog(), 0.0_fp )
 #endif
     ! Dry-thickness and clamp switches (see module header)
     CALL GET_ENVIRONMENT_VARIABLE( 'GC_VDIFF_DRY', EnvStr, STATUS=ios )

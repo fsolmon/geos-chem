@@ -84,6 +84,7 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_SSAlk
   PUBLIC :: MAM_ActSs2Conv,   MAM_ActSs2CB, MAM_ActFiMax, MAM_CBVdFog
+  PUBLIC :: MAM_JNitFine,     MAM_JNitsSS,  MAM_JNitsDust
   PUBLIC :: MAM_Set_ActLnSg,  MAM_ActFrac
   PUBLIC :: MAM_Access_Ready
 !
@@ -168,6 +169,16 @@ MODULE Mam_Gc_Access_Mod
   REAL(fp), SAVE :: actSs2CB      = 9.0e-6_fp    ! (S [-])^2, S = 0.3 %
   REAL(fp), SAVE :: actFiMax      = 0.2_fp
   REAL(fp), SAVE :: cbVdFog       = 0.006_fp
+  ! FAB (devnotes 11.25.18, 11.29): aerosol-nitrate photolysis J/J(HNO3) in
+  ! the MAM build, &mamphot_input (photolysis_mod). They replace the
+  ! geoschem_config.yml NIT_Jscale/NITs_Jscale, which have an STD meaning:
+  !   mam_jnit_fine   fine nitrate, modes 1-2 (x sea-salt FAC)      (100)
+  !   mam_jnits_ss    coarse nitrate, sea-salt share of mode 3       (1)
+  !   mam_jnits_dust  coarse nitrate, dust share of mode 3           (1)
+  ! (the last replaces env MAM_JNITS_DUST)
+  REAL(fp), SAVE :: jNitFine      = 100.0_fp
+  REAL(fp), SAVE :: jNitsSS       = 1.0_fp
+  REAL(fp), SAVE :: jNitsDust     = 1.0_fp
   REAL(fp), SAVE :: actLnSg(4)    = 0.0_fp   ! ln(sigma_g) per mode (MAM_INIT)
   REAL(fp), SAVE, ALLOCATABLE :: cldGasFrac(:,:,:,:)
   LOGICAL,  SAVE, ALLOCATABLE :: cldUptkMask(:,:,:)
@@ -214,6 +225,7 @@ CONTAINS
     CALL Read_CldChem_Nml()
     CALL Read_SSAlk_Nml()
     CALL Read_MamDep_Nml()
+    CALL Read_MamPhot_Nml()
     isReady = .TRUE.
 
   CONTAINS
@@ -314,6 +326,29 @@ CONTAINS
       actFiMax   = mam_act_fimax
       cbVdFog    = mam_cb_vdfog
     END SUBROUTINE Read_MamDep_Nml
+
+    ! &mamphot_input (see jNitFine). Absent group or file = defaults.
+    SUBROUTINE Read_MamPhot_Nml()
+      INTEGER  :: ios, iu
+      REAL(fp) :: mam_jnit_fine, mam_jnits_ss, mam_jnits_dust
+      NAMELIST /mamphot_input/ mam_jnit_fine, mam_jnits_ss, mam_jnits_dust
+      mam_jnit_fine  = jNitFine
+      mam_jnits_ss   = jNitsSS
+      mam_jnits_dust = jNitsDust
+      OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
+            IOSTAT=ios )
+      IF ( ios /= 0 ) RETURN
+      READ( iu, NML=mamphot_input, IOSTAT=ios )
+      CLOSE( iu )
+      IF ( ios > 0 ) nmlErr = 'cannot read &mamphot_input in namelist'
+      IF ( ios /= 0 ) RETURN
+      IF ( mam_jnit_fine < 0.0_fp .OR. mam_jnits_ss < 0.0_fp .OR.             &
+           mam_jnits_dust < 0.0_fp )                                          &
+         nmlErr = '&mamphot_input: J factors must be >= 0'
+      jNitFine  = mam_jnit_fine
+      jNitsSS   = mam_jnits_ss
+      jNitsDust = mam_jnits_dust
+    END SUBROUTINE Read_MamPhot_Nml
 
     SUBROUTINE CBIds( ion, ids )
       CHARACTER(LEN=*), INTENT(IN)  :: ion
@@ -686,6 +721,25 @@ CONTAINS
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
     v = cbVdFog
   END FUNCTION MAM_CBVdFog
+
+  ! FAB (devnotes 11.29): &mamphot_input factors (see jNitFine)
+  FUNCTION MAM_JNitFine() RESULT( v )
+    REAL(fp) :: v
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    v = jNitFine
+  END FUNCTION MAM_JNitFine
+
+  FUNCTION MAM_JNitsSS() RESULT( v )
+    REAL(fp) :: v
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    v = jNitsSS
+  END FUNCTION MAM_JNitsSS
+
+  FUNCTION MAM_JNitsDust() RESULT( v )
+    REAL(fp) :: v
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    v = jNitsDust
+  END FUNCTION MAM_JNitsDust
 
   ! FAB (2026-11-02): ln(sigma_g) of the MAM modes, set in MAM_INIT from
   ! alnsg_amode (modal_aero_data is not visible from Headers/)

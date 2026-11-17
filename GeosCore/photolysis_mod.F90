@@ -41,11 +41,14 @@ MODULE PHOTOLYSIS_MOD
    ! Species ID flags
    INTEGER :: id_NIT, id_NITs, id_SALA, id_SALC
 #ifdef MOSAIC_SPECIES
-   ! FAB (devnotes 11.25.18): enhancement factor (x J(HNO3)) for the non-sea-
-   ! salt (dust) share of MAM coarse nitrate. The sea-salt share keeps
-   ! hvAerNIT_JNITs (STD meaning: nitrate on coarse sea salt). From the
-   ! environment (MAM_JNITS_DUST) until it gets a config entry; default 1.
-   REAL(fp), SAVE :: EFdustNITs = 1.0_fp
+   ! FAB (devnotes 11.25.18, 11.29): aerosol-nitrate J/J(HNO3) of the MAM
+   ! build, from the MAM namelist &mamphot_input (set in Init_Photolysis):
+   ! fine nitrate, coarse sea-salt share, coarse dust share. They replace the
+   ! geoschem_config.yml NIT_Jscale/NITs_Jscale (STD meaning) and env
+   ! MAM_JNITS_DUST.
+   REAL(fp), SAVE :: JfacNITfine  = 100.0_fp
+   REAL(fp), SAVE :: JfacNITsSS   = 1.0_fp
+   REAL(fp), SAVE :: JfacNITsDust = 1.0_fp
 #endif
 
 CONTAINS
@@ -82,6 +85,9 @@ CONTAINS
     USE Fjx_Interface_Mod,  ONLY : Init_FastJX
 #else
     USE Cldj_Interface_Mod, ONLY : Init_CloudJ
+#endif
+#ifdef MOSAIC_SPECIES
+    USE Mam_Gc_Access_Mod,  ONLY : MAM_JNitFine, MAM_JNitsSS, MAM_JNitsDust  ! FAB 11.29
 #endif
 !
 ! !INPUT PARAMETERS:
@@ -487,22 +493,18 @@ CONTAINS
     ENDIF
 
 #ifdef MOSAIC_SPECIES
-    ! FAB (devnotes 11.25.18): coarse dust-nitrate photolysis enhancement
-    BLOCK
-      CHARACTER(LEN=64) :: EnvStr
-      INTEGER           :: ios
-      EFdustNITs = 1.0_fp
-      CALL GET_ENVIRONMENT_VARIABLE( 'MAM_JNITS_DUST', EnvStr, STATUS=ios )
-      IF ( ios == 0 ) THEN
-         READ( EnvStr, *, IOSTAT=ios ) EFdustNITs
-         IF ( ios /= 0 ) EFdustNITs = 1.0_fp
-      ENDIF
-      EFdustNITs = MAX( EFdustNITs, 0.0_fp )
-      IF ( Input_Opt%amIRoot ) THEN
-         WRITE( 6, '(a,f8.2,a,f8.2)' ) 'Init_Photolysis: MAM coarse NO3 J/J(HNO3): sea-salt share',   &
-              Input_Opt%hvAerNIT_JNITs, '  dust share (MAM_JNITS_DUST)', EFdustNITs
-      ENDIF
-    END BLOCK
+    ! FAB (devnotes 11.29): MAM aerosol-nitrate photolysis factors
+    JfacNITfine  = MAM_JNitFine()
+    JfacNITsSS   = MAM_JNitsSS()
+    JfacNITsDust = MAM_JNitsDust()
+    IF ( Input_Opt%amIRoot ) THEN
+       WRITE( 6, '(a,3f9.2)' ) 'Init_Photolysis: MAM nitrate J/J(HNO3) fine, coarse sea-salt, coarse dust ' // &
+            '(&mamphot_input):', JfacNITfine, JfacNITsSS, JfacNITsDust
+       IF ( Input_Opt%hvAerNIT_JNIT  /= JfacNITfine .OR.                     &
+            Input_Opt%hvAerNIT_JNITs /= JfacNITsSS )                         &
+          WRITE( 6, '(a,2f9.2,a)' ) 'Init_Photolysis: WARNING geoschem_config.yml NIT_Jscale/NITs_Jscale', &
+               Input_Opt%hvAerNIT_JNIT, Input_Opt%hvAerNIT_JNITs, ' IGNORED in the MAM build'
+    ENDIF
 #endif
 
     ! Free pointers
@@ -763,20 +765,21 @@ CONTAINS
        ! Set FRAC_NIT to a minimum of 0.1
        FAC        = MAX( 0.1e+0_fp, FAC )
 
-       JscaleNITs = Input_Opt%hvAerNIT_JNITs
-       JscaleNIT  = Input_Opt%hvAerNIT_JNIT
 #ifdef MOSAIC_SPECIES
-       ! FAB (devnotes 11.25.18): in STD, NITs is nitrate on coarse SEA SALT and
-       ! gets hvAerNIT_JNITs. MAM coarse nitrate (the NITs shadow) also holds
-       ! dust nitrate (internal mixture). Split by the sea-salt share of the
-       ! coarse dry volume (same fraction as the N2O5 fix, 11.25.17): the
-       ! sea-salt share keeps hvAerNIT_JNITs, the rest gets EFdustNITs.
+       ! FAB (devnotes 11.25.18, 11.29): MAM factors (&mamphot_input). In STD,
+       ! NITs is nitrate on coarse SEA SALT; MAM coarse nitrate (the NITs
+       ! shadow) also holds dust nitrate (internal mixture). Split by the
+       ! sea-salt share of the coarse dry volume (same fraction as the N2O5
+       ! fix, 11.25.17): sea-salt share x JfacNITsSS, rest x JfacNITsDust.
+       JscaleNIT  = JfacNITfine
        BLOCK
          REAL(fp) :: fss
          fss        = MAM_SeaSaltShare_Coarse( State_Chm, I, J, L )
-         JscaleNITs = Input_Opt%hvAerNIT_JNITs * fss                         &
-                    + EFdustNITs * ( 1.0_fp - fss )
+         JscaleNITs = JfacNITsSS * fss + JfacNITsDust * ( 1.0_fp - fss )
        END BLOCK
+#else
+       JscaleNITs = Input_Opt%hvAerNIT_JNITs
+       JscaleNIT  = Input_Opt%hvAerNIT_JNIT
 #endif
 
        ! convert reaction channel % to a fraction

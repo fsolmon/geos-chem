@@ -131,6 +131,7 @@ LOGICAL :: lshadow_no3 = .FALSE.
 ! shadowStarted = F until the first chemistry step has completed (the restart
 ! STD tracers are real STD values already used by the MAM cold start).
 INTEGER :: id_NIT_s = -1, id_NITs_s = -1, id_SALACL_s = -1, id_SALCCL_s = -1
+INTEGER :: id_SO4s_s = -1   ! FAB (devnotes 11.34.5): KPP product SO4s, zeroed after KPP
 LOGICAL :: shadowStarted = .FALSE.
 ! FAB (devnotes 11.27): halide passengers Br-/I- in MAM modes 1 (fine) and 3
 ! (coarse), interstitial + cloud-borne, shadowing the KPP BrSALA/BrSALC and
@@ -1464,6 +1465,7 @@ END DO
  lshadow_no3 = ( id_MAMNO31 > 0 .AND. id_MAMNO33 > 0 )
  id_NIT_s    = Ind_('NIT'   ) ; id_NITs_s   = Ind_('NITs'  )
  id_SALACL_s = Ind_('SALACL') ; id_SALCCL_s = Ind_('SALCCL')
+ id_SO4s_s   = Ind_('SO4s'  )
  id_MAMCBCL1 = Ind_('MAMCBCL1') ; id_MAMCBCL2 = Ind_('MAMCBCL2') ; id_MAMCBCL3 = Ind_('MAMCBCL3')
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALACL/SALCCL shadowed from MAM Cl- (trop only) : ', lshadow_cl
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP NIT/NITs shadowed from MAM NO3- (trop only) : ', lshadow_no3
@@ -1818,6 +1820,16 @@ SUBROUTINE MAM_KPP_Shadow_Out( I, J, L, State_Chm, State_Met, C_before )
     IF ( lshadow_cl .AND. State_Met%InTroposphere(I,J,L) ) THEN
        IF ( id_SALACL_s > 0 ) State_Chm%Species(id_SALACL_s)%Conc(I,J,L) = 0.0_fp
        IF ( id_SALCCL_s > 0 ) State_Chm%Species(id_SALCCL_s)%Conc(I,J,L) = 0.0_fp
+    ENDIF
+
+    ! FAB (devnotes 11.34.5): SO4s is a pure KPP product (K_MT(4), SALCAL +
+    ! O3 + SO2) and is never read back: the coarse sea-salt sulfate reaches MAM
+    ! through PSO4SS_RATE (from the SALAAL/SALCAL change, fullchem_mod). Kept,
+    ! the STD copy only accumulates in the troposphere (no deposition since
+    ! hwK3) and enters the KPP error control (hwK3 vs hwK2 not bit-for-bit).
+    ! Zero it after every tropospheric KPP step, same gate as the shadows.
+    IF ( State_Met%InTroposphere(I,J,L) ) THEN
+       IF ( id_SO4s_s > 0 ) State_Chm%Species(id_SO4s_s)%Conc(I,J,L) = 0.0_fp
     ENDIF
 
 END SUBROUTINE MAM_KPP_Shadow_Out

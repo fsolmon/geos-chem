@@ -161,14 +161,22 @@ CONTAINS
     H%H_conc_ICl    = 10.0**( -4.5_dp              )
     H%H_conc_SSA    = H%H_conc_Sul
     H%H_conc_SSC    = 10.0**( -5.0_dp              )
-    H%f_Alk_SSA     = SafeDiv( State_Chm%Species(id_SALAAL)%Conc(I,J,L),     &
+    ! FAB (devnotes 11.32): guarded, the STD sea-salt tracers may be absent
+    ! under MAM (then 0 above the tropopause, MAM value below)
+    H%f_Alk_SSA     = 0.0_dp
+    H%f_Alk_SSC     = 0.0_dp
+    IF ( id_SALA > 0 .AND. id_SALAAL > 0 ) THEN
+       H%f_Alk_SSA  = SafeDiv( State_Chm%Species(id_SALAAL)%Conc(I,J,L),     &
                                State_Chm%Species(id_SALA  )%Conc(I,J,L),     &
                                0.0_dp                                       )
-    H%f_Alk_SSA     = MAX( MIN( H%f_Alk_SSA, 1.0_dp ), 0.0_dp )
-    H%f_Alk_SSC     = SafeDiv( State_Chm%Species(id_SALCAL)%Conc(I,J,L),     &
+       H%f_Alk_SSA  = MAX( MIN( H%f_Alk_SSA, 1.0_dp ), 0.0_dp )
+    ENDIF
+    IF ( id_SALC > 0 .AND. id_SALCAL > 0 ) THEN
+       H%f_Alk_SSC  = SafeDiv( State_Chm%Species(id_SALCAL)%Conc(I,J,L),     &
                                State_Chm%Species(id_SALC  )%Conc(I,J,L),     &
                                0.0_dp                                       )
-    H%f_Alk_SSC     = MAX( MIN( H%f_Alk_SSC, 1.0_dp ), 0.0_dp )
+       H%f_Alk_SSC  = MAX( MIN( H%f_Alk_SSC, 1.0_dp ), 0.0_dp )
+    ENDIF
 #ifdef MOSAIC_SPECIES
     ! FAB (devnotes 11.25.28; hardwired 11.29): in the troposphere the
     ! alkaline fractions come from MOSAIC CaCO3 (sea-salt share) over the

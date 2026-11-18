@@ -2882,10 +2882,18 @@ CONTAINS
        !==============================================================
 
        ! Get alkalinity of accum (ALK1) and coarse (ALK2) [kg]
-       CALL GET_ALK( I,         J,           L,          ALK1,               &
-                     ALK2,      Kt1,         Kt2,        Kt1N,               &
-                     Kt2N,      Kt1L,        Kt2L,       Input_Opt,          &
-                     State_Chm, State_Grid,  State_Met,  RC                 )
+       ! FAB (devnotes 11.32): guarded, SALAAL/SALCAL may be absent under MAM
+       ! (no alkalinity -> SEASALT_CHEM is skipped below)
+       IF ( id_SALAAL > 0 .AND. id_SALCAL > 0 ) THEN
+          CALL GET_ALK( I,         J,           L,          ALK1,               &
+                        ALK2,      Kt1,         Kt2,        Kt1N,               &
+                        Kt2N,      Kt1L,        Kt2L,       Input_Opt,          &
+                        State_Chm, State_Grid,  State_Met,  RC                 )
+       ELSE
+          ALK1 = 0.0_fp ; ALK2 = 0.0_fp
+          Kt1  = 0.0_fp ; Kt2  = 0.0_fp ; Kt1N = 0.0_fp ; Kt2N = 0.0_fp
+          Kt1L = 0.0_fp ; Kt2L = 0.0_fp
+       ENDIF
 
        ! Total alkalinity [kg]
        ALK = ALK1 + ALK2

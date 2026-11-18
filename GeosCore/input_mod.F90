@@ -4864,7 +4864,14 @@ CONTAINS
 
        ! We now compute the production of SO4s and NITs, so when
        ! LSULF=T, then we must also have LSSALT=T (bec, bmy, 4/13/05)
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.32): under MAM, SO4s/NITs production on STD sea
+       ! salt is not used (MAM carries sea-salt sulfate and nitrate), so the
+       ! STD sea salt may be switched off while sulfur chemistry stays on.
+       IF ( .FALSE. ) THEN
+#else
        IF ( .not. Input_Opt%LSSALT ) THEN
+#endif
           MSG = 'LSULF=T now also requires LSSALT=T!'
           CALL GC_Error( Msg, RC, Location )
           RETURN

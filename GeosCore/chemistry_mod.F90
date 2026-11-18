@@ -1166,6 +1166,9 @@ CONTAINS
     USE AEROSOL_MOD,    ONLY : AEROSOL_CONC
     USE AEROSOL_MOD,    ONLY : RDAER
     USE DUST_MOD,       ONLY : RDUST_ONLINE
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM )
+    USE MAM_DRIV_MOD,   ONLY : MAM_to_HETRATES   ! FAB 11.32
+#endif
     USE ErrCode_Mod
     USE ERROR_MOD,      ONLY : Debug_Msg
     USE Input_Opt_Mod,  ONLY : OptInput
@@ -1294,6 +1297,16 @@ CONTAINS
              IF ( Input_Opt%Verbose ) THEN
                 CALL DEBUG_MSG( '### RECOMPUTE_OD: after RDUST' )
              ENDIF
+
+#if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM )
+             ! FAB (devnotes 11.32): RDAER/RDUST_ONLINE above rewrote the
+             ! aerosol areas, radii and water from the STD tracers. Put the
+             ! MAM fields back so that the end-of-step diagnostics (Chem_Aero*,
+             ! Chem_WetAero*) and the checkpoint show what KPP used. Nothing
+             ! reads them before the next MAM_to_HETRATES (pre-KPP), so the
+             ! simulation is unchanged.
+             CALL MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
+#endif
           ENDIF
        ENDIF
     ENDIF

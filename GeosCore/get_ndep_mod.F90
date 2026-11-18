@@ -61,6 +61,15 @@ MODULE GET_NDEP_MOD
   INTEGER             :: id_NITs
   INTEGER             :: id_NO2
   INTEGER             :: id_PAN
+#ifdef MOSAIC_SPECIES
+  ! FAB (devnotes 11.32): under MAM the aerosol nitrogen deposited to soils is
+  ! the MAM NH4/NO3 (interstitial modes 1-3 and cloud-borne), not the STD
+  ! NH4/NIT/NITs, which are absent, KPP shadows (zeroed in the troposphere)
+  ! or phantoms. MAM NH4 and NO3 have MW 18 and 62 like NH4 and NIT, so the
+  ! STD conversion factors apply and dry fluxes [molec/cm2/s] count N atoms.
+  INTEGER             :: id_MAMNH4(6) = -1   ! MAMNH41-3, MAMCBNH41-3
+  INTEGER             :: id_MAMNO3(6) = -1   ! MAMNO31-3, MAMCBNO31-3
+#endif
 
 CONTAINS
 !EOC
@@ -101,10 +110,17 @@ CONTAINS
 !BOC
 !
     ! Update the reservoir if it's a nitrogen species
+#ifdef MOSAIC_SPECIES
+    IF ( NN == id_NO2  .OR. NN == id_PAN     .OR. &
+         NN == id_HNO3 .OR. NN == id_NH3     .OR. &
+         NN == id_NH4aq                      .OR. &
+         ANY( id_MAMNH4 == NN ) .OR. ANY( id_MAMNO3 == NN ) ) THEN
+#else
     IF ( NN == id_NO2  .OR. NN == id_PAN     .OR. &
          NN == id_HNO3 .OR. NN == id_NH3     .OR. &
          NN == id_NH4  .OR. NN == id_NH4aq   .OR. &
          NN == id_NIT  .OR. NN == id_NITs  ) THEN
+#endif
        !$OMP CRITICAL
        State_Chm%DryDepNitrogen(I,J) = State_Chm%DryDepNitrogen(I,J) + TDRYFX
        !$OMP END CRITICAL
@@ -157,8 +173,15 @@ CONTAINS
     IF ( NN == id_NH3   ) SCAL = CONVNH3
     IF ( NN == id_NH4   ) SCAL = CONVNH4
     IF ( NN == id_NH4aq ) SCAL = CONVNH4
+#ifdef MOSAIC_SPECIES
+    ! FAB (devnotes 11.32): MAM aerosol N instead of STD NH4/NIT/NITs
+    IF ( NN == id_NH4   ) SCAL = 0e+0_fp
+    IF ( ANY( id_MAMNH4 == NN ) ) SCAL = CONVNH4
+    IF ( ANY( id_MAMNO3 == NN ) ) SCAL = CONVNIT
+#else
     IF ( NN == id_NIT   ) SCAL = CONVNIT
     IF ( NN == id_NITs  ) SCAL = CONVNIT
+#endif
 
     IF ( SCAL > 0e+0_fp ) THEN
        State_Chm%WetDepNitrogen(I,J) = State_Chm%WetDepNitrogen(I,J) + &
@@ -260,6 +283,15 @@ CONTAINS
     id_NITs  = Ind_('NITs' )
     id_NO2   = Ind_('NO2'  )
     id_PAN   = Ind_('PAN'  )
+#ifdef MOSAIC_SPECIES
+    id_MAMNH4 = (/ Ind_('MAMNH41'  ), Ind_('MAMNH42'  ), Ind_('MAMNH43'  ), &
+                   Ind_('MAMCBNH41'), Ind_('MAMCBNH42'), Ind_('MAMCBNH43') /)
+    id_MAMNO3 = (/ Ind_('MAMNO31'  ), Ind_('MAMNO32'  ), Ind_('MAMNO33'  ), &
+                   Ind_('MAMCBNO31'), Ind_('MAMCBNO32'), Ind_('MAMCBNO33') /)
+    ! Absent species (-1/0) must never match a species index NN >= 1
+    WHERE ( id_MAMNH4 <= 0 ) id_MAMNH4 = -1
+    WHERE ( id_MAMNO3 <= 0 ) id_MAMNO3 = -1
+#endif
 
   END SUBROUTINE Init_Get_Ndep
 !EOC

@@ -2148,8 +2148,10 @@ USE Input_Opt_Mod,  ONLY : OptInput
     USE Species_Mod,    ONLY : Species, SpcConc
     USE State_Chm_Mod,  ONLY : ChmState
     USE State_Diag_Mod, ONLY : DgnState
+    USE State_Diag_Mod, ONLY : nMamComp          ! FAB 11.32
     USE State_Grid_Mod, ONLY : GrdState
     USE State_Met_Mod,  ONLY : MetState
+    USE modal_aero_data, ONLY : alnsg_amode      ! FAB 11.32
 !
 ! !INPUT PARAMETERS:
 !
@@ -2171,6 +2173,11 @@ USE Input_Opt_Mod,  ONLY : OptInput
     ! SAVEd scalars
     ! Scalars
     INTEGER                  :: I, J, L, M, iSlot
+    ! FAB (devnotes 11.32): PM by lognormal cut
+    INTEGER                  :: K
+    LOGICAL                  :: doPM
+    REAL(fp)                 :: fcut(4,2), pm(nMamComp,2), cm
+    REAL(fp),      PARAMETER :: Dcut(2) = (/ 2.5e-6_fp, 10.0e-6_fp /)   ! dry diameter [m]
     ! Strings
     CHARACTER(LEN=255)       :: ThisLoc
     CHARACTER(LEN=512)       :: ErrMsg
@@ -2180,13 +2187,61 @@ USE Input_Opt_Mod,  ONLY : OptInput
     RC       = GC_SUCCESS
     ErrMsg   = ''
     ThisLoc  = ' -> at Set_AerMass_Diagnostic (in module GeosCore/aerosol_mod.F90)'
+    doPM = ( State_Diag%Archive_MamPM25 .OR. State_Diag%Archive_MamPM10 .OR.  &
+             State_Diag%Archive_MamF25  .OR. State_Diag%Archive_MamF10 )
     !$OMP PARALLEL DO         &
     !$OMP DEFAULT( SHARED   ) &
-    !$OMP PRIVATE( I, J, L, M, iSlot )
+    !$OMP PRIVATE( I, J, L, M, iSlot, K, fcut, pm, cm )
     DO L = 1, State_Grid%NZ
     DO J = 1, State_Grid%NY
     DO I = 1, State_Grid%NX
 ! Start with state_chm%GCMAM diag     
+
+      !----------------------------------------------------------------------
+      ! FAB (devnotes 11.32): PM2.5 / PM10 by component. For each interstitial
+      ! mode the dry mass fraction below the cut diameter Dc of a lognormal
+      ! volume distribution, f = 0.5 erfc( ln(Dvm/Dc) / (sqrt(2) ln sg) ), with
+      ! Dvm = 2 dryrad (dry volume-median diameter, mam_driv ~L610). Cut on the
+      ! DRY GEOMETRIC diameter (no water, no aerodynamic/density correction).
+      ! Cloud-borne mass is not included: MamF25/MamF10 give the per-mode
+      ! fractions to apply to the MAMCB* species offline.
+      !----------------------------------------------------------------------
+      IF ( doPM ) THEN
+         fcut = 1.0_fp
+         pm   = 0.0_fp
+         DO m = 1, MIN( size(State_Chm%GCMAM), 4 )
+            IF ( State_Chm%GCMAM(m)%dryrad(I,J,L) > 0.0_fp ) THEN
+               DO K = 1, 2
+                  fcut(m,K) = 0.5_fp * ERFC( LOG( 2.0_fp                       &
+                              * State_Chm%GCMAM(m)%dryrad(I,J,L) / Dcut(K) )  &
+                              / ( SQRT( 2.0_fp ) * alnsg_amode(m) ) )
+               ENDDO
+            ENDIF
+            DO K = 1, nMamComp - 1
+               cm = CompMass( m, K, I, J, L )
+               pm(K,:)        = pm(K,:)        + cm * fcut(m,:)
+               pm(nMamComp,:) = pm(nMamComp,:) + cm * fcut(m,:)
+            ENDDO
+            IF ( State_Diag%Archive_MamF25 ) THEN
+               iSlot = State_Diag%Map_MamF25%id2slot(m)
+               IF ( iSlot > 0 ) State_Diag%MamF25(I,J,L,iSlot) = fcut(m,1)
+            ENDIF
+            IF ( State_Diag%Archive_MamF10 ) THEN
+               iSlot = State_Diag%Map_MamF10%id2slot(m)
+               IF ( iSlot > 0 ) State_Diag%MamF10(I,J,L,iSlot) = fcut(m,2)
+            ENDIF
+         ENDDO
+         DO K = 1, nMamComp
+            IF ( State_Diag%Archive_MamPM25 ) THEN
+               iSlot = State_Diag%Map_MamPM25%id2slot(K)
+               IF ( iSlot > 0 ) State_Diag%MamPM25(I,J,L,iSlot) = pm(K,1) * kgm3_to_ugm3
+            ENDIF
+            IF ( State_Diag%Archive_MamPM10 ) THEN
+               iSlot = State_Diag%Map_MamPM10%id2slot(K)
+               IF ( iSlot > 0 ) State_Diag%MamPM10(I,J,L,iSlot) = pm(K,2) * kgm3_to_ugm3
+            ENDIF
+         ENDDO
+      ENDIF
     
 ! modal
       IF ( State_Diag%Archive_MamNu ) THEN
@@ -2364,6 +2419,32 @@ USE Input_Opt_Mod,  ONLY : OptInput
    ENDDO
    ENDDO
    ENDDO
+
+CONTAINS
+
+   ! FAB (devnotes 11.32): dry mass [kg m-3] of component K (order of
+   ! State_Diag_Mod MamCompName, without TOT) in mode m at (I,J,L)
+   REAL(fp) FUNCTION CompMass( m, K, I, J, L )
+      INTEGER, INTENT(IN) :: m, K, I, J, L
+      CompMass = 0.0_fp
+      ASSOCIATE( G => State_Chm%GCMAM(m) )
+      SELECT CASE( K )
+         CASE( 1  ); IF ( G%lso4  ) CompMass = G%so4 (I,J,L)
+         CASE( 2  ); IF ( G%lno3  ) CompMass = G%no3 (I,J,L)
+         CASE( 3  ); IF ( G%lnh4  ) CompMass = G%nh4 (I,J,L)
+         CASE( 4  ); IF ( G%lcl   ) CompMass = G%cl  (I,J,L)
+         CASE( 5  ); IF ( G%lsslt ) CompMass = G%sslt(I,J,L)
+         CASE( 6  ); IF ( G%ldust ) CompMass = G%dust(I,J,L)
+         CASE( 7  ); IF ( G%lca   ) CompMass = G%ca  (I,J,L)
+         CASE( 8  ); IF ( G%lco3  ) CompMass = G%co3 (I,J,L)
+         CASE( 9  ); IF ( G%lbc   ) CompMass = G%bc  (I,J,L)
+         CASE( 10 ); IF ( G%lpom  ) CompMass = G%pom (I,J,L)
+         CASE( 11 ); IF ( G%lsoa  ) CompMass = G%soa (I,J,L)
+         CASE( 12 ); IF ( G%lmom  ) CompMass = G%mom (I,J,L)
+      END SELECT
+      END ASSOCIATE
+   END FUNCTION CompMass
+
 END SUBROUTINE Set_MAM_Diagnostic
 !EOC
 !------------------------------------------------------------------------------

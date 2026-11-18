@@ -44,6 +44,14 @@ MODULE State_Diag_Mod
   PUBLIC :: Get_TagInfo
   PUBLIC :: Init_State_Diag
 !
+! FAB (devnotes 11.32): MAM PM components (tag MAMCOMP, flag 'Q'); the order
+! is used by mam_driv_mod Set_MAM_Diagnostic. NA = MAM "seasalt" (Na+ only in
+! the MOSAIC build); TOT = sum of all dry components.
+  INTEGER,           PARAMETER, PUBLIC :: nMamComp = 13
+  CHARACTER(LEN=4),  PARAMETER, PUBLIC :: MamCompName(nMamComp) =           &
+       (/ 'SO4 ', 'NO3 ', 'NH4 ', 'CL  ', 'NA  ', 'DUST', 'CA  ', 'CO3 ',    &
+          'BC  ', 'POM ', 'SOA ', 'MOM ', 'TOT ' /)
+!
 ! !PRIVATE MEMBER FUNCTIONS:
 !
   PRIVATE :: Finalize
@@ -565,6 +573,10 @@ LOGICAL                     :: Archive_MAM
      REAL(f4),           POINTER :: MamTauxarv(:,:,:,:)
      REAL(f4),           POINTER :: MamSsav(:,:,:,:)
      REAL(f4),           POINTER :: MamGv(:,:,:,:)
+     REAL(f4),           POINTER :: MamPM25(:,:,:,:)   ! FAB 11.32
+     REAL(f4),           POINTER :: MamPM10(:,:,:,:)   ! FAB 11.32
+     REAL(f4),           POINTER :: MamF25(:,:,:,:)   ! FAB 11.32
+     REAL(f4),           POINTER :: MamF10(:,:,:,:)   ! FAB 11.32
      TYPE(DgnMap),       POINTER :: Map_MamSO4mass
      TYPE(DgnMap),       POINTER :: Map_MamBCmass
      TYPE(DgnMap),       POINTER :: Map_MamPOMmass
@@ -588,6 +600,10 @@ LOGICAL                     :: Archive_MAM
      TYPE(DgnMap),       POINTER :: Map_MamTauxarv
      TYPE(DgnMap),       POINTER :: Map_MamSsav
      TYPE(DgnMap),       POINTER :: Map_MamGv
+     TYPE(DgnMap),       POINTER :: Map_MamPM25
+     TYPE(DgnMap),       POINTER :: Map_MamPM10
+     TYPE(DgnMap),       POINTER :: Map_MamF25
+     TYPE(DgnMap),       POINTER :: Map_MamF10
      LOGICAL                     :: Archive_MamSO4mass
      LOGICAL                     :: Archive_MamBCmass
      LOGICAL                     :: Archive_MamPOMmass
@@ -611,6 +627,10 @@ LOGICAL                     :: Archive_MAM
      LOGICAL                     :: Archive_MamTauxarv
      LOGICAL                     :: Archive_MamSsav
      LOGICAL                     :: Archive_MamGv
+     LOGICAL                     :: Archive_MamPM25
+     LOGICAL                     :: Archive_MamPM10
+     LOGICAL                     :: Archive_MamF25
+     LOGICAL                     :: Archive_MamF10
 #endif
 
      !%%%%% Aerosol optical depths %%%%%
@@ -2085,6 +2105,10 @@ CONTAINS
     State_Diag%MamTauxarv                      => NULL()
     State_Diag%MamSsav                         => NULL()
     State_Diag%MamGv                           => NULL()
+    State_Diag%MamPM25                        => NULL()
+    State_Diag%MamPM10                        => NULL()
+    State_Diag%MamF25                         => NULL()
+    State_Diag%MamF10                         => NULL()
     State_Diag%Map_MamSO4mass                  => NULL()
     State_Diag%Map_MamBCmass                   => NULL()
     State_Diag%Map_MamPOMmass                  => NULL()
@@ -2108,6 +2132,10 @@ CONTAINS
     State_Diag%Map_MamTauxarv                  => NULL()
     State_Diag%Map_MamSsav                     => NULL()
     State_Diag%Map_MamGv                       => NULL()
+    State_Diag%Map_MamPM25                    => NULL()
+    State_Diag%Map_MamPM10                    => NULL()
+    State_Diag%Map_MamF25                     => NULL()
+    State_Diag%Map_MamF10                     => NULL()
     State_Diag%Archive_MamSO4mass              = .FALSE.
     State_Diag%Archive_MamBCmass               = .FALSE.
     State_Diag%Archive_MamPOMmass              = .FALSE.
@@ -2131,6 +2159,10 @@ CONTAINS
     State_Diag%Archive_MamTauxarv              = .FALSE.
     State_Diag%Archive_MamSsav                 = .FALSE.
     State_Diag%Archive_MamGv                   = .FALSE.
+    State_Diag%Archive_MamPM25                = .FALSE.
+    State_Diag%Archive_MamPM10                = .FALSE.
+    State_Diag%Archive_MamF25                 = .FALSE.
+    State_Diag%Archive_MamF10                 = .FALSE.
 #endif
     !%%%%% Aerosol optical depth diagnostics %%%%%
     State_Diag%AODDust                             => NULL()
@@ -8974,6 +9006,66 @@ CONTAINS
             diagId         = diagId,                                         &
             diagFlag       = 'M',                                            &
             RC             = RC                                             )
+
+       diagID  = 'MamPM25'   ! FAB 11.32
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamPM25,                                 &
+            archiveData    = State_Diag%Archive_MamPM25,                         &
+            mapData        = State_Diag%Map_MamPM25,                             &
+            diagId         = diagId,                                         &
+            diagFlag       = 'Q',                                            &
+            RC             = RC                                             )
+
+       diagID  = 'MamPM10'   ! FAB 11.32
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamPM10,                                 &
+            archiveData    = State_Diag%Archive_MamPM10,                         &
+            mapData        = State_Diag%Map_MamPM10,                             &
+            diagId         = diagId,                                         &
+            diagFlag       = 'Q',                                            &
+            RC             = RC                                             )
+
+       diagID  = 'MamF25'   ! FAB 11.32
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamF25,                                 &
+            archiveData    = State_Diag%Archive_MamF25,                         &
+            mapData        = State_Diag%Map_MamF25,                             &
+            diagId         = diagId,                                         &
+            diagFlag       = 'M',                                            &
+            RC             = RC                                             )
+
+       diagID  = 'MamF10'   ! FAB 11.32
+       CALL Init_and_Register(                                               &
+            Input_Opt      = Input_Opt,                                      &
+            State_Chm      = State_Chm,                                      &
+            State_Diag     = State_Diag,                                     &
+            State_Grid     = State_Grid,                                     &
+            DiagList       = Diag_List,                                      &
+            TaggedDiagList = TaggedDiag_List,                                &
+            Ptr2Data       = State_Diag%MamF10,                                 &
+            archiveData    = State_Diag%Archive_MamF10,                         &
+            mapData        = State_Diag%Map_MamF10,                             &
+            diagId         = diagId,                                         &
+            diagFlag       = 'M',                                            &
+            RC             = RC                                             )
     
 #endif
        !--------------------------------------------------------------------
@@ -12871,7 +12963,11 @@ CONTAINS
                                  State_Diag%Archive_MamNu                .or. &
                                  State_Diag%Archive_MamTauxarv           .or. &
                                  State_Diag%Archive_MamSsav              .or. &
-                                 State_Diag%Archive_MamGv     )
+                                 State_Diag%Archive_MamGv                .or. &
+                                 State_Diag%Archive_MamPM25              .or. &
+                                 State_Diag%Archive_MamPM10              .or. &
+                                 State_Diag%Archive_MamF25               .or. &
+                                 State_Diag%Archive_MamF10     )
 #endif
     State_Diag%Archive_AOD  = ( State_Diag%Archive_AODHygWL1            .or. &
                                 State_Diag%Archive_AODHygWL2            .or. &
@@ -14058,6 +14154,30 @@ IF ( RC /= GC_SUCCESS ) RETURN
              CALL Finalize( diagId   = 'MamGv',                             &
                    Ptr2Data = State_Diag%MamGv,                    &
             mapData  = State_Diag%Map_MamGv,                &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+             CALL Finalize( diagId   = 'MamPM25',                             &
+                   Ptr2Data = State_Diag%MamPM25,                    &
+            mapData  = State_Diag%Map_MamPM25,                &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+             CALL Finalize( diagId   = 'MamPM10',                             &
+                   Ptr2Data = State_Diag%MamPM10,                    &
+            mapData  = State_Diag%Map_MamPM10,                &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+             CALL Finalize( diagId   = 'MamF25',                             &
+                   Ptr2Data = State_Diag%MamF25,                    &
+            mapData  = State_Diag%Map_MamF25,                &
+                   RC       = RC                                            )
+    IF ( RC /= GC_SUCCESS ) RETURN
+
+             CALL Finalize( diagId   = 'MamF10',                             &
+                   Ptr2Data = State_Diag%MamF10,                    &
+            mapData  = State_Diag%Map_MamF10,                &
                    RC       = RC                                            )
     IF ( RC /= GC_SUCCESS ) RETURN
 
@@ -16888,6 +17008,32 @@ IF ( RC /= GC_SUCCESS ) RETURN
        IF ( isUnits   ) Units = '1'
        IF ( isRank    ) Rank  = 3
        IF ( isTagged  ) TagId = 'MAMMODE'
+
+   ! FAB (devnotes 11.32): MAM PM by component, lognormal cut on the dry
+   ! diameter of each interstitial mode (cloud-borne excluded, see MamF25/F10)
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMPM25' ) THEN
+       IF ( isDesc    ) Desc  = 'MAM interstitial dry mass below 2.5 um dry diameter (lognormal cut)'
+       IF ( isUnits   ) Units = 'ug m-3'
+       IF ( isRank    ) Rank  = 3
+       IF ( isTagged  ) TagId = 'MAMCOMP'
+
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMPM10' ) THEN
+       IF ( isDesc    ) Desc  = 'MAM interstitial dry mass below 10 um dry diameter (lognormal cut)'
+       IF ( isUnits   ) Units = 'ug m-3'
+       IF ( isRank    ) Rank  = 3
+       IF ( isTagged  ) TagId = 'MAMCOMP'
+
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMF25' ) THEN
+       IF ( isDesc    ) Desc  = 'Per-mode dry mass fraction below 2.5 um dry diameter'
+       IF ( isUnits   ) Units = '1'
+       IF ( isRank    ) Rank  = 3
+       IF ( isTagged  ) TagId = 'MAMMODE'
+
+   ELSE IF ( TRIM( Name_AllCaps ) == 'MAMF10' ) THEN
+       IF ( isDesc    ) Desc  = 'Per-mode dry mass fraction below 10 um dry diameter'
+       IF ( isUnits   ) Units = '1'
+       IF ( isRank    ) Rank  = 3
+       IF ( isTagged  ) TagId = 'MAMMODE'
 #endif
     ELSE IF ( TRIM( Name_AllCaps ) == 'BETANO' ) THEN
        IF ( isDesc    ) Desc  = 'Beta NO branching ratio'
@@ -17604,6 +17750,8 @@ IF ( RC /= GC_SUCCESS ) RETURN
 #if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
        CASE( 'MAMMODE' , 'M')
           numTags = 4 !size(State_Chm%GCMAM)
+       CASE( 'MAMCOMP' , 'Q')   ! FAB 11.32
+          numTags = nMamComp
 #endif
        CASE( 'HYG',     'H' )
           numTags = State_Chm%nHygGrth
@@ -17749,6 +17897,8 @@ IF ( RC /= GC_SUCCESS ) RETURN
 #if ( defined MODAL_AERO_4MODE || defined MODAL_AERO_4MODE_MOM)
        CASE( 'MAMMODE' )
           D = N
+       CASE( 'MAMCOMP' )        ! FAB 11.32
+          D = N
 #endif
        CASE( 'AER'  )
           D = State_Chm%Map_Aero(N)
@@ -17800,6 +17950,8 @@ IF ( RC /= GC_SUCCESS ) RETURN
        CASE( 'MAMMODE')
           WRITE ( Nstr, "(I2.2)" ) D
           tagName = 'mod' // TRIM(Nstr)
+       CASE( 'MAMCOMP')         ! FAB 11.32
+          tagName = TRIM( MamCompName(D) )
 #endif
            ! Dust bins
        CASE( 'DUSTBIN' )
@@ -19587,6 +19739,7 @@ IF ( RC /= GC_SUCCESS ) RETURN
 !
     USE CharPak_Mod,        ONLY : CntMat
     USE CharPak_Mod,        ONLY : Unique
+    USE CharPak_Mod,        ONLY : To_UpperCase   ! FAB 11.32
     USE Input_Opt_Mod,      ONLY : OptInput
     USE State_Chm_Mod,      ONLY : Ind_
 !
@@ -19617,6 +19770,7 @@ IF ( RC /= GC_SUCCESS ) RETURN
     LOGICAL                   :: isDustBin
     LOGICAL                   :: isTomasBin
     LOGICAL                   :: isMamMode
+    LOGICAL                   :: isMamComp   ! FAB 11.32
     LOGICAL                   :: isLoss
     LOGICAL                   :: isProd
     LOGICAL                   :: isRxnRate
@@ -19654,12 +19808,14 @@ IF ( RC /= GC_SUCCESS ) RETURN
     mapName2   = TRIM( mapName ) // '%id'
     isTomasBin = ( indFlag == 'T'                        )
     isMamMode  = ( indFlag == 'M'                        )
+    isMamComp  = ( indFlag == 'Q'                        )
     isDustBin  = ( indFlag == 'B'                        )
     isRxnRate  = ( indFlag == 'R'                        )
     isUvFlx    = ( indFlag == 'U'                        )
     isLoss     = ( indFlag == 'X'                        )
     isProd     = ( indFlag == 'Y'                        )
-    skipInd    = ( isRxnRate .or. isUvFlx .or. isDustBin .or. isTomasBin )
+    skipInd    = ( isRxnRate .or. isUvFlx .or. isDustBin .or. isTomasBin .or. &
+                   isMamMode .or. isMamComp )
     spcName    = ''
     wcName     = ''
     errMsg     = ''
@@ -19809,6 +19965,15 @@ IF ( RC /= GC_SUCCESS ) RETURN
              S = LEN_TRIM( TagItem%Name )
              READ( TagItem%Name(S-1:S), '(I2.2)' ) index
              mapData%slot2id(TagItem%index) = index
+
+          ELSEIF ( isMamComp ) THEN
+             ! FAB 11.32: MamComp: tag name = component name (MamCompName)
+             mapData%slot2id(TagItem%index) = -1
+             DO S = 1, nMamComp
+                IF ( To_UpperCase( TRIM( TagItem%Name ) ) ==                 &
+                     To_UpperCase( TRIM( MamCompName(S) ) ) )                &
+                   mapData%slot2id(TagItem%index) = S
+             ENDDO
         
           ELSE IF ( isLoss ) THEN
 

@@ -175,6 +175,7 @@ CONTAINS
     REAL(fp)            :: Rad_wet, Rad_dry
     REAL(fp)            :: Rho_wet, Rho_dry
     REAL(fp)            :: REFF
+    REAL(fp)            :: cNH4, cBCPO, cBCPI   ! FAB 11.32 (guarded STD reads)
 
     ! Logical flags
     LOGICAL             :: LCARB
@@ -359,7 +360,8 @@ CONTAINS
        Rad_dry    = REAA(1,k_SSA,State_Chm%Phot%DRg)
        Rad_wet    = REAA(1,k_SSA,State_Chm%Phot%DRg) + 35e+0_fp * &
                   ( REAA(2,k_SSA,State_Chm%Phot%DRg) - REAA(1,k_SSA,State_Chm%Phot%DRg) ) / 50e+0_fp
-       Rho_dry    = State_Chm%SpcData(id_SALA)%Info%Density
+       Rho_dry    = 2200.0_fp   ! FAB 11.32: species-db SALA value if SALA absent
+       IF ( id_SALA > 0 ) Rho_dry = State_Chm%SpcData(id_SALA)%Info%Density
        SSA_GROWTH = 1 + ( ( ( Rad_wet / Rad_dry ) ** 3 - 1 ) * &
                             ( Rho_wet / Rho_dry ) )
 
@@ -379,11 +381,17 @@ CONTAINS
 
     !$OMP PARALLEL DO               &
     !$OMP DEFAULT( SHARED )         &
-    !$OMP PRIVATE( I, J, L, N, K )  &
+    !$OMP PRIVATE( I, J, L, N, K, cNH4, cBCPO, cBCPI )  &
     !$OMP SCHEDULE( DYNAMIC )
     DO L = 1, State_Grid%NZ
     DO J = 1, State_Grid%NY
     DO I = 1, State_Grid%NX
+
+       ! FAB (devnotes 11.32): STD tracers that may be absent under MAM
+       cNH4  = 0.0_fp ; cBCPO = 0.0_fp ; cBCPI = 0.0_fp
+       IF ( id_NH4  > 0 ) cNH4  = Spc(id_NH4 )%Conc(I,J,L)
+       IF ( id_BCPO > 0 ) cBCPO = Spc(id_BCPO)%Conc(I,J,L)
+       IF ( id_BCPI > 0 ) cBCPI = Spc(id_BCPI)%Conc(I,J,L)
 
        !==============================================================
        ! S U L F A T E   A E R O S O L S
@@ -424,7 +432,7 @@ CONTAINS
                 !%%%%% Fullchem simulations: add contribution from HMS
                 State_Chm%AerMass%SO4_NH4_NIT(I,J,L) = ( Spc(id_SO4)%Conc(I,J,L)     &
                                    +   Spc(id_HMS)%Conc(I,J,L)     &
-                                   +   Spc(id_NH4)%Conc(I,J,L)     &
+                                   +   cNH4     &
                                    +   Spc(id_NIT)%Conc(I,J,L) )   &
                                    / AIRVOL(I,J,L)
 
@@ -434,7 +442,7 @@ CONTAINS
 
                 !%%%%% Aerosol-only simulations: Skip contribution from HMS
                 State_Chm%AerMass%SO4_NH4_NIT(I,J,L) = ( Spc(id_SO4)%Conc(I,J,L)   &
-                                   +   Spc(id_NH4)%Conc(I,J,L)   &
+                                   +   cNH4   &
                                    +   Spc(id_NIT)%Conc(I,J,L) ) &
                                    / AIRVOL(I,J,L)
 
@@ -442,7 +450,7 @@ CONTAINS
              ENDIF
 
              State_Chm%AerMass%SO4(I,J,L) = Spc(id_SO4)%Conc(I,J,L) / AIRVOL(I,J,L)
-             State_Chm%AerMass%NH4(I,J,L) = Spc(id_NH4)%Conc(I,J,L) / AIRVOL(I,J,L)
+             State_Chm%AerMass%NH4(I,J,L) = cNH4 / AIRVOL(I,J,L)
              State_Chm%AerMass%SLA(I,J,L) = 0.0_fp
              State_Chm%AerMass%SPA(I,J,L) = 0.0_fp
 
@@ -479,7 +487,7 @@ CONTAINS
              State_Chm%AerMass%FRAC_SNA(I,J,L,2) = ( Spc(id_NIT)%Conc(I,J,L) / AIRVOL(I,J,L) ) &
                                / State_Chm%AerMass%SO4_NH4_NIT(I,J,L)
 
-             State_Chm%AerMass%FRAC_SNA(I,J,L,3) = ( Spc(id_NH4)%Conc(I,J,L) / AIRVOL(I,J,L) ) &
+             State_Chm%AerMass%FRAC_SNA(I,J,L,3) = ( cNH4 / AIRVOL(I,J,L) ) &
                                / State_Chm%AerMass%SO4_NH4_NIT(I,J,L)
 
           ELSE
@@ -504,10 +512,10 @@ CONTAINS
        IF ( LCARB ) THEN
 
           ! Hydrophilic BC [kg/m3]
-          State_Chm%AerMass%BCPI(I,J,L) = Spc(id_BCPI)%Conc(I,J,L) / AIRVOL(I,J,L)
+          State_Chm%AerMass%BCPI(I,J,L) = cBCPI / AIRVOL(I,J,L)
 
           ! Hydrophobic BC [kg/m3]
-          State_Chm%AerMass%BCPO(I,J,L) = Spc(id_BCPO)%Conc(I,J,L) / AIRVOL(I,J,L)
+          State_Chm%AerMass%BCPO(I,J,L) = cBCPO / AIRVOL(I,J,L)
 
           ! Hydrophobic OC [kg/m3]
           ! Based on censensus from Aerosol WG, OM/OC ratio  is
@@ -1453,15 +1461,19 @@ CONTAINS
     ! Scaling is sufficient for the surface area calculation
     !=================================================================
     ! Representative aerosol densities (kg/m3):
-    MSDENS(1) = State_Chm%SpcData(id_SO4)%Info%Density
-    MSDENS(2) = State_Chm%SpcData(id_BCPI)%Info%Density
+    ! FAB (devnotes 11.32): species-database defaults when the STD tracer is
+    ! absent (MAM build after the switch-off; these STD optics/areas are
+    ! replaced by MAM anyway)
+    MSDENS(1:5) = (/ 1700.0_fp, 1800.0_fp, 1300.0_fp, 2200.0_fp, 2200.0_fp /)
+    IF ( id_SO4  > 0 ) MSDENS(1) = State_Chm%SpcData(id_SO4)%Info%Density
+    IF ( id_BCPI > 0 ) MSDENS(2) = State_Chm%SpcData(id_BCPI)%Info%Density
     IF ( IS_POA ) THEN
        MSDENS(3) = State_Chm%SpcData(id_POA1)%Info%Density
     ELSE IF ( IS_OCPI ) THEN
        MSDENS(3) = State_Chm%SpcData(id_OCPI)%Info%Density
     ENDIF
-    MSDENS(4) = State_Chm%SpcData(id_SALA)%Info%Density
-    MSDENS(5) = State_Chm%SpcData(id_SALC)%Info%Density
+    IF ( id_SALA > 0 ) MSDENS(4) = State_Chm%SpcData(id_SALA)%Info%Density
+    IF ( id_SALC > 0 ) MSDENS(5) = State_Chm%SpcData(id_SALC)%Info%Density
 
     ! These default values unused (actively retrieved from ucx_mod)
     MSDENS(NRHAER+1) = 1700.0d0 ! SSA/STS
@@ -2195,6 +2207,9 @@ CONTAINS
        ! Loop over hydroscopic aerosols
        DO NA = 1, NRHAER
 
+          ! FAB 11.33: no diagnostic slot for absent hygroscopic species
+          IF ( NA > State_Chm%nHygGrth ) CYCLE
+
           ! Get ID following ordering of aerosol densities in RD_AOD
           N = Map_NRHAER(NA)
 
@@ -2333,6 +2348,9 @@ CONTAINS
        !$OMP SCHEDULE( DYNAMIC      )
        ! Loop over hydroscopic aerosols
        DO NA = 1, NRHAER
+
+          ! FAB 11.33: no diagnostic slot for absent hygroscopic species
+          IF ( NA > State_Chm%nHygGrth ) CYCLE
 
           ! Get ID following ordering of aerosol densities in RD_AOD
           N = Map_NRHAER(NA)
@@ -2558,7 +2576,13 @@ CONTAINS
        ! Initialize the mapping between hygroscopic species in the
        ! species database and the species order in NRHAER
        !---------------------------------------------------------------------
-       DO N = 1, NRHAER
+       ! FAB (devnotes 11.33): under MAM some STD hygroscopic species may be
+       ! absent (nHygGrth < NRHAER). Map the ones present, then give the
+       ! remaining slots the unused optics types (their mass is zero), so that
+       ! RDAER still loops over a permutation of 1..NRHAER. Identical to the
+       ! original mapping when all five are present.
+       Map_NRHAER = 0
+       DO N = 1, MIN( NRHAER, State_Chm%nHygGrth )
 
           ! Get the species database index from the species database
           ! mapping array for hygroscopic growth species
@@ -2591,6 +2615,18 @@ CONTAINS
           SpcInfo => NULL()
 
        ENDDO
+       ! FAB 11.33: fill the slots of absent hygroscopic species
+       BLOCK
+         INTEGER :: T, K
+         K = MIN( NRHAER, State_Chm%nHygGrth )
+         DO T = 1, NRHAER
+            ! Map_NRHAER(1:K) are the types already taken (empty if K = 0)
+            IF ( K < NRHAER .AND. .NOT. ANY( Map_NRHAER(1:K) == T ) ) THEN
+               K = K + 1
+               Map_NRHAER(K) = T
+            ENDIF
+         ENDDO
+       END BLOCK
     ENDIF
 
     !========================================================================

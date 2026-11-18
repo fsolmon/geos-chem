@@ -419,12 +419,17 @@ CONTAINS
                 RETURN
 #endif
 
+#ifndef MOSAIC_SPECIES
+                ! FAB (devnotes 11.33): under MAM, MOSAIC does the gas-aerosol
+                ! partitioning; RPMARES (selected here by LSSALT = F) would
+                ! move HNO3/NH3 onto the STD SO4/NH4/NIT phantoms.
                 ! RPMARES does not take Na+, Cl- into account
                 CALL Do_RPMARES( Input_Opt  = Input_Opt,                     &
                                  State_Chm  = State_Chm,                     &
                                  State_Grid = State_Grid,                    &
                                  State_Met  = State_Met,                     &
                                  RC         = RC                            )
+#endif
              ENDIF
 
           ENDIF
@@ -783,6 +788,7 @@ CONTAINS
                 RETURN
 #endif
 
+#ifndef MOSAIC_SPECIES
                 ! RPMARES does not take Na+, Cl- into account
                 ! (skip for crystalline & aqueous offline run)
                 CALL Do_RPMARES( Input_Opt  = Input_Opt,                     &
@@ -790,6 +796,7 @@ CONTAINS
                                  State_Grid = State_Grid,                    &
                                  State_Met  = State_Met,                     &
                                  RC         = RC                            )
+#endif
 
                 ! Trap potential errors
                 IF ( RC /= GC_SUCCESS ) THEN

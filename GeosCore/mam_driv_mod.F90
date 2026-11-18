@@ -134,11 +134,10 @@ INTEGER :: id_NIT_s = -1, id_NITs_s = -1, id_SALACL_s = -1, id_SALCCL_s = -1
 LOGICAL :: shadowStarted = .FALSE.
 ! FAB (devnotes 11.27): halide passengers Br-/I- in MAM modes 1 (fine) and 3
 ! (coarse), interstitial + cloud-borne, shadowing the KPP BrSALA/BrSALC and
-! ISALA/ISALC (switch MAM_HalPassenger, &ssalk_input mam_halide_passenger).
+! ISALA/ISALC (always on, hardwired devnotes 11.31; former switch mam_halide_passenger).
 INTEGER :: id_MAMBR1 = -1, id_MAMBR3 = -1, id_MAMI1 = -1, id_MAMI3 = -1
 INTEGER :: id_MAMCBBR1 = -1, id_MAMCBBR3 = -1, id_MAMCBI1 = -1, id_MAMCBI3 = -1
 INTEGER :: id_BrSALA_s = -1, id_BrSALC_s = -1, id_ISALA_s = -1, id_ISALC_s = -1
-LOGICAL :: lshadow_hal = .FALSE.
 ! MAM q index of the passengers per mode (-1 = mode does not carry it), for
 ! the GCMAM container fill (set in MAM_INIT)
 INTEGER :: lptr_br_gc(4) = -1, lptr_i_gc(4) = -1
@@ -268,9 +267,6 @@ SUBROUTINE MAM_DRIV( Input_Opt,  State_Chm, State_Diag, &
     ! Point to Spc
     Spc => State_Chm%Species
 
-    ! FAB (devnotes 11.27): passengers off -> MAM must not see them (pre-passenger
-    ! state, bit-for-bit). The species may still be emitted and transported.
-    IF ( .NOT. lshadow_hal ) CALL Zero_Passengers( State_Chm )
 
     latndx(:) = 0
     pso4ss(:,:,:) = 0.0_r8   ! FAB Step 2b
@@ -1306,8 +1302,7 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
                                   MAM_CBCycleTau, MAM_CldHalCB,                & ! FAB 11.25.27/31
                                   MAM_ActSs2Conv, MAM_ActSs2CB,                & ! FAB 11.29
                                   MAM_ActFiMax, MAM_CBVdFog,                   & ! FAB 11.29
-                                  MAM_Set_ActLnSg,                               & ! FAB 2026-11-02
-                                  MAM_HalPassenger                               ! FAB 11.27
+                                  MAM_Set_ActLnSg                                ! FAB 2026-11-02
     USE modal_aero_data, only: alnsg_amode   ! FAB 2026-11-02
     ! !INPUT PARAMETERS:
 !
@@ -1479,13 +1474,15 @@ END DO
  id_MAMCBI1  = Ind_('MAMCBI1' ) ; id_MAMCBI3  = Ind_('MAMCBI3' )
  id_BrSALA_s = Ind_('BrSALA'  ) ; id_BrSALC_s = Ind_('BrSALC'  )
  id_ISALA_s  = Ind_('ISALA'   ) ; id_ISALC_s  = Ind_('ISALC'   )
- lshadow_hal = MAM_HalPassenger()
  DO m = 1, MIN( ntot_amode, 4 )
     lptr_br_gc(m) = Passenger_Ptr( m, 'bromide' ) ; lptr_i_gc(m) = Passenger_Ptr( m, 'iodide' )
  END DO
- IF ( lshadow_hal .AND. ( id_MAMBR1 <= 0 .OR. id_MAMBR3 <= 0 .OR. id_MAMI1 <= 0 .OR. id_MAMI3 <= 0 ) ) &
-   CALL endrun('MAM_INIT: mam_halide_passenger = 1 needs MAMBR1/3 and MAMI1/3 in the species database')
- IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP BrSALx/ISALx shadowed from MAM Br-/I- passengers (mam_halide_passenger, trop only) : ', lshadow_hal
+ ! FAB (hardwired devnotes 11.31, former switch mam_halide_passenger): the
+ ! passengers are always on; MAMLIB carries br/i in modes 1/3 (pcnst 58).
+ IF ( id_MAMBR1 <= 0 .OR. id_MAMBR3 <= 0 .OR. id_MAMI1 <= 0 .OR. id_MAMI3 <= 0 .OR.   &
+      id_MAMCBBR1 <= 0 .OR. id_MAMCBBR3 <= 0 .OR. id_MAMCBI1 <= 0 .OR. id_MAMCBI3 <= 0 ) &
+   CALL endrun('MAM_INIT: halide passengers MAMBR1/3, MAMI1/3, MAMCBBR1/3, MAMCBI1/3 missing in the species database (devnotes 11.31)')
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP BrSALx/ISALx shadowed from MAM Br-/I- passengers (trop only, hardwired 11.31)'
 
 ! FAB (MAM-decouple-std, Step 5): cache the MAM species indices used by code
 ! outside the KPP integrator (mam_gc_access_mod). The accessors also self-
@@ -1653,7 +1650,7 @@ SUBROUTINE MAM_KPP_Shadow_In( I, J, L, State_Chm, State_Met )
     ! a run without passengers), initialise the passengers from the STD tracers.
     ! Afterwards any STD BrSALx/ISALx found in the troposphere is discarded (the
     ! STD tracers are zeroed after KPP; sea-salt Br- is emitted into MAMBR1/3).
-    IF ( lshadow_hal .AND. State_Met%InTroposphere(I,J,L) ) THEN
+    IF ( State_Met%InTroposphere(I,J,L) ) THEN   ! passengers hardwired 11.31
        IF ( .NOT. shadowStarted ) THEN
           CALL Init_From_STD( id_MAMBR1, id_MAMCBBR1, id_BrSALA_s )
           CALL Init_From_STD( id_MAMBR3, id_MAMCBBR3, id_BrSALC_s )
@@ -1779,7 +1776,7 @@ SUBROUTINE MAM_KPP_Shadow_Out( I, J, L, State_Chm, State_Met, C_before )
     ! cloud halides read the cloud-borne pool); a gain on empty pools goes to
     ! the interstitial passenger. Then the STD copies are zeroed (no parallel
     ! pool, same reason as NIT/SALACL below).
-    IF ( lshadow_hal .AND. State_Met%InTroposphere(I,J,L) ) THEN
+    IF ( State_Met%InTroposphere(I,J,L) ) THEN   ! passengers hardwired 11.31
        IF ( MAM_CldHalCB() ) THEN
           CALL Shadow_Distribute( I, J, L, State_Chm, (/ id_MAMBR1, id_MAMCBBR1 /), &
                                   REAL( C(ind_BrSALA) - C_before(ind_BrSALA), fp ) )
@@ -1893,21 +1890,6 @@ INTEGER FUNCTION Passenger_Ptr( m, typename )
     END DO
 END FUNCTION Passenger_Ptr
 
-!------------------------------------------------------------------------------
-! FAB (devnotes 11.27): passengers off -> zero the passenger species (all
-! boxes), so that MAM sees the pre-passenger aerosol.
-!------------------------------------------------------------------------------
-SUBROUTINE Zero_Passengers( State_Chm )
-    USE State_Chm_Mod, ONLY : ChmState
-    TYPE(ChmState), INTENT(INOUT) :: State_Chm
-    INTEGER :: k
-    INTEGER :: ids(8)
-    ids = (/ id_MAMBR1, id_MAMBR3, id_MAMI1, id_MAMI3, &
-             id_MAMCBBR1, id_MAMCBBR3, id_MAMCBI1, id_MAMCBI3 /)
-    DO k = 1, 8
-       IF ( ids(k) > 0 ) State_Chm%Species(ids(k))%Conc = 0.0_fp
-    END DO
-END SUBROUTINE Zero_Passengers
 
 
 

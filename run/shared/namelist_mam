@@ -78,8 +78,9 @@ mam_act_lognormal   = 1,
 &ssalk_input
 mam_ssalk_ca_na  = 0.0551,     ! sea-salt Ca/Na [mol/mol]; must match HEMCO 5010 SSNamf / 5012 SSCamf (11.25.20)
 mam_ssalk_a0_na  = 4.52e-3,    ! emitted sea-salt alkalinity [eq/mol Na]; same HEMCO factors (+ SO4)
-! removed option, rc3 value only:
+! removed options, accepted at these values only:
 mam_ssalk_shadow = 1,
+mam_halide_passenger = 1,     ! Br-/I- passengers always on (hardwired 11.31)
 /
 &mamphot_input
 mam_jnit_fine  = 100.0,        ! fine (modes 1-2) nitrate J/J(HNO3), replaces yml NIT_Jscale in the MAM build

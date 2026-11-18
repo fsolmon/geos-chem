@@ -782,3 +782,73 @@ MAMCBCL3:
   MamModId: 3
   MP_SizeResAer: true
   WD_RainoutEff: [1.0, 1.0, 1.0]
+
+# Halide passengers Br-/I- (MAMLIB bromide/iodide, modes 1 and 3 only, not seen by
+# MOSAIC; devnotes 11.27, hardwired 11.31). Parameters = the chloride of the mode.
+MAMBR1:
+  << : *MAMproperties
+  FullName: Bromide (halide passenger), Accumulation mode
+  MW_g: 79.90
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMBR3:
+  << : *MAMproperties
+  FullName: Bromide (halide passenger), Coarse mode
+  MW_g: 79.90
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMI1:
+  << : *MAMproperties
+  FullName: Iodide (halide passenger), Accumulation mode
+  MW_g: 126.90
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 0.5, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMI3:
+  << : *MAMproperties
+  FullName: Iodide (halide passenger), Coarse mode
+  MW_g: 126.90
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_KcScaleFac: [1.0, 1.0, 1.0]
+  WD_RainoutEff: [1.0, -999.0, -999.0]
+
+MAMCBBR1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne bromide (halide passenger), Accumulation mode
+  MW_g: 79.90
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBBR3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne bromide (halide passenger), Coarse mode
+  MW_g: 79.90
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBI1:
+  << : *MAMCBproperties
+  FullName: Cloud-borne iodide (halide passenger), Accumulation mode
+  MW_g: 126.90
+  MamModId: 1
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]
+
+MAMCBI3:
+  << : *MAMCBproperties
+  FullName: Cloud-borne iodide (halide passenger), Coarse mode
+  MW_g: 126.90
+  MamModId: 3
+  MP_SizeResAer: true
+  WD_RainoutEff: [1.0, 1.0, 1.0]

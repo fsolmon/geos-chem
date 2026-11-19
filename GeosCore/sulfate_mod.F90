@@ -1884,7 +1884,11 @@ CONTAINS
           FLUX     = FLUX * AVO / ( MW_g * 1.e-3_fp ) / AREA_CM2
 
           ! Drydep flux in chemistry only
-          S = State_Diag%Map_DryDepChm%id2slot(DryDep_Id)
+          ! FAB (devnotes 11.37): SO4s/NITs are non-advected KPP shadows
+          ! without dry deposition in the STD-free MAM run (DryDepId =
+          ! MISSING_INT): id2slot(-999) read out of bounds (KORUS segfault)
+          S = -1
+          IF ( DryDep_Id > 0 ) S = State_Diag%Map_DryDepChm%id2slot(DryDep_Id)
           IF ( S > 0 ) THEN
              State_Diag%DryDepChm(I,J,S) = FLUX
           ENDIF

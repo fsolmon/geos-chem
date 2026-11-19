@@ -815,7 +815,10 @@ CONTAINS
                 * 1.e-3_fp ) / AREA_CM2
 
           ! Drydep flux in chemistry only
-          S = State_Diag%Map_DryDepChm%id2slot(idDep(N))
+          ! FAB (devnotes 11.37): guard species without dry deposition
+          ! (DryDepId = MISSING_INT), id2slot(-999) read out of bounds
+          S = -1
+          IF ( idDep(N) > 0 ) S = State_Diag%Map_DryDepChm%id2slot(idDep(N))
           IF ( S > 0 ) THEN
              State_Diag%DryDepChm(I,J,S) = FLUX
           ENDIF

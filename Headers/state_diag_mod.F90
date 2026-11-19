@@ -3056,6 +3056,14 @@ CONTAINS
     CHARACTER(LEN=255) :: arrayID,   diagID
     CHARACTER(LEN=255) :: errMsg,    errMsg_ir,   thisLoc
 
+    ! FAB (devnotes 11.36): Budget slots by model index under MAM, so that
+    ! the non-advected cloud-borne MAMCB* species can be requested too
+#ifdef MOSAIC_SPECIES
+    CHARACTER(LEN=1), PARAMETER :: budFlag = 'S'
+#else
+    CHARACTER(LEN=1), PARAMETER :: budFlag = 'A'
+#endif
+
     ! Scalars
     INTEGER            :: C,         N
     INTEGER            :: NX,        NY,          NW
@@ -3322,7 +3330,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetEmisDryDepFull,           &
          mapData        = State_Diag%Map_BudgetEmisDryDepFull,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3344,7 +3352,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetEmisDryDepTrop,           &
          mapData        = State_Diag%Map_BudgetEmisDryDepTrop,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3366,7 +3374,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetEmisDryDepPBL,            &
          mapData        = State_Diag%Map_BudgetEmisDryDepPBL,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3389,7 +3397,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetEmisDryDepLevs,           &
          mapData        = State_Diag%Map_BudgetEmisDryDepLevs,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3421,7 +3429,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetTransportFull,            &
          mapData        = State_Diag%Map_BudgetTransportFull,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3443,7 +3451,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetTransportTrop,            &
          mapData        = State_Diag%Map_BudgetTransportTrop,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3465,7 +3473,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetTransportPBL,             &
          mapData        = State_Diag%Map_BudgetTransportPBL,                 &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3488,7 +3496,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetTransportLevs,            &
          mapData        = State_Diag%Map_BudgetTransportLevs,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3520,7 +3528,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetMixingFull,               &
          mapData        = State_Diag%Map_BudgetMixingFull,                   &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3542,7 +3550,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetMixingTrop,               &
          mapData        = State_Diag%Map_BudgetMixingTrop,                   &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3564,7 +3572,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetMixingPBL,                &
          mapData        = State_Diag%Map_BudgetMixingPBL,                    &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3587,7 +3595,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetMixingLevs,               &
          mapData        = State_Diag%Map_BudgetMixingLevs,                   &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3619,7 +3627,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetConvectionFull,           &
          mapData        = State_Diag%Map_BudgetConvectionFull,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3641,7 +3649,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetConvectionTrop,           &
          mapData        = State_Diag%Map_BudgetConvectionTrop,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3663,7 +3671,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetConvectionPBL,            &
          mapData        = State_Diag%Map_BudgetConvectionPBL,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3686,7 +3694,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetConvectionLevs,           &
          mapData        = State_Diag%Map_BudgetConvectionLevs,               &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3718,7 +3726,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetChemistryFull,            &
          mapData        = State_Diag%Map_BudgetChemistryFull,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3740,7 +3748,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetChemistryTrop,            &
          mapData        = State_Diag%Map_BudgetChemistryTrop,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3762,7 +3770,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetChemistryPBL,             &
          mapData        = State_Diag%Map_BudgetChemistryPBL,                 &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -3785,7 +3793,7 @@ CONTAINS
          archiveData    = State_Diag%Archive_BudgetChemistryLevs,            &
          mapData        = State_Diag%Map_BudgetChemistryLevs,                &
          diagId         = diagId,                                            &
-         diagFlag       = 'A',                                               &
+         diagFlag       = budFlag,                                             &
          RC             = RC                                                )
 
     IF ( RC /= GC_SUCCESS ) THEN
@@ -15325,8 +15333,16 @@ IF ( RC /= GC_SUCCESS ) RETURN
        IF ( isUnits   ) Units = 'kg s-1'
 #endif
        IF ( isRank    ) Rank  = 2
+#ifdef MOSAIC_SPECIES
+       ! FAB (devnotes 11.36): all species (incl. non-advected MAM cloud-borne)
+       ! for the budgets, wet-deposition species for the wetdep budgets
+       IF ( isTagged  ) TagId = 'ALL'
+       IF ( isTagged .and. INDEX( Name_AllCaps, 'BUDGETWETDEP' ) == 1 ) &
+            TagId = 'WET'
+#else
        IF ( isTagged  ) TagId = 'ADV'
- 
+#endif
+
        ! Set description based on diagnostic name
        IF ( TRIM( Name_AllCaps ) == 'BUDGETEMISDRYDEPFULL' ) THEN
           IF ( isDesc    ) Desc  = 'Total mass rate of change in column ' // &

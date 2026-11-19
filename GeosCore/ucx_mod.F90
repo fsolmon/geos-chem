@@ -914,7 +914,14 @@ CONTAINS
 #endif
              ENDIF
 
-             RHO(IBC) = State_Chm%SpcData(id_BCPI)%Info%Density
+             ! FAB (devnotes 11.35): BCPI may be absent under MAM (STD-free
+             ! run); then there is no BC settling class (zero fall speed)
+             IF ( id_BCPI > 0 ) THEN
+                RHO(IBC) = State_Chm%SpcData(id_BCPI)%Info%Density
+             ELSE
+                RWET(IBC) = 0e+0_fp
+                RHO(IBC)  = 0e+0_fp
+             ENDIF
 
              ! Get aerosol properties
              RWET(ILIQ) = State_Chm%RAD_AER(I,J,L,I_SLA)*1.e-2_fp
@@ -1044,6 +1051,7 @@ CONTAINS
              Spc(IDTCURRENT)%Conc(I,J,L) = PHASEMASS(3,2)
           ENDIF
        ENDDO
+       IF ( id_BCPI > 0 ) &   ! FAB (devnotes 11.35)
        Spc(id_BCPI)%Conc(I,J,L) = Spc(id_BCPI)%Conc(I,J,L) * CONST_V(IBC)
 
        DO L = State_Grid%NZ-1,1,-1
@@ -1088,11 +1096,13 @@ CONTAINS
                 Spc(IDTCURRENT)%Conc(I,J,L) = PHASEMASS(3,1)
              ENDIF
           ENDDO
+          IF ( id_BCPI > 0 ) THEN   ! FAB (devnotes 11.35)
           Spc(id_BCPI)%Conc(I,J,L) = 1.e+0_fp/(1.e+0_fp+DTCHEM &
                                * VTS(L,IBC) / DELZ) &
                                * ( Spc(id_BCPI)%Conc(I,J,L) &
                                    + DTCHEM * VTS(L+1,IBC) / DELZ1 &
                                    * Spc(id_BCPI)%Conc(I,J,L+1) )
+          ENDIF
        ENDDO
 
        ! Now perform trapezoidal scheme for particulates

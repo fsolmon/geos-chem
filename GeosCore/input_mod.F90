@@ -4905,6 +4905,10 @@ CONTAINS
         MAX( Ind_('OCPO','A'), 0 ) + &
         MAX( Ind_('OCPI','A'), 0 ) + &
         MAX( Ind_('POA1','A'), 0 )
+#ifdef MOSAIC_SPECIES
+    ! FAB (devnotes 11.35): MAM carries the carbon aerosol (BCPI may be absent)
+    I = I + MAX( Ind_('MAMBC1','A'), 0 ) + MAX( Ind_('MAMPOM1','A'), 0 )
+#endif
 
     IF ( Input_Opt%LCARB ) THEN
        IF ( I == 0 ) THEN

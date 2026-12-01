@@ -66,7 +66,9 @@ CONTAINS
                                   MAM_NO3_Coarse_SS,                        &
                                   MAM_SSAlk,                    & ! FAB 11.25.28
                                   MAM_CldHalCB, MAM_CBCl_Fine,              &
-                                  MAM_CBCl_Coarse                 ! FAB 11.25.31
+                                  MAM_CBCl_Coarse,              & ! FAB 11.25.31
+                                  MAM_SSGateCont,               & ! FAB TEST 2026-11-23
+                                  MAM_SSCpHMosaic                 ! FAB TEST 2026-12-01
 #endif
 
   ! Species ID flags
@@ -161,6 +163,16 @@ CONTAINS
     H%H_conc_ICl    = 10.0**( -4.5_dp              )
     H%H_conc_SSA    = H%H_conc_Sul
     H%H_conc_SSC    = 10.0**( -5.0_dp              )
+#ifdef MOSAIC_SPECIES
+    ! FAB TEST (2026-12-01, devnotes 11.38.9): interactive coarse H+ from MOSAIC
+    ! mode 3 (register #10). Fallback pH 5 is set in MAM_to_HETRATES where
+    ! MOSAIC has no valid H+; pH floored at 0 (H+ <= 1 mol/L, low-water cells).
+    ! Binary gate unchanged: alkaline (CaCO3) coarse gives pH ~7 but the acid
+    ! paths are switched off by SSC_is_Acid anyway.
+    IF ( MAM_SSCpHMosaic() ) THEN
+       H%H_conc_SSC = 10.0_dp**( -1.0_dp * MAX( H%pHSSA(2), 0.0_dp ) )
+    ENDIF
+#endif
     ! FAB (devnotes 11.32): guarded, the STD sea-salt tracers may be absent
     ! under MAM (then 0 above the tropopause, MAM value below)
     H%f_Alk_SSA     = 0.0_dp
@@ -199,6 +211,18 @@ CONTAINS
     H%SSA_is_Acid   = ( .not.  H%SSA_is_Alk          )
     H%SSC_is_Alk    = ( ABS( H%f_Alk_SSC ) > 0.01_dp )
     H%SSC_is_Acid   = ( .not.  H%SSC_is_Alk          )
+#ifdef MOSAIC_SPECIES
+    ! FAB TEST (2026-11-23, not adopted, devnotes 11.38.8): continuous gate. The acid paths
+    ! already use area x f_Acid and the alkaline paths area x f_Alk; with the
+    ! switch both are active whenever their fraction is > 0, instead of the
+    ! 1 % on/off threshold (MAM coarse keeps f ~0.4-0.6 in SO winter).
+    IF ( MAM_SSGateCont() .AND. State_Met%InTroposphere(I,J,L) ) THEN
+       H%SSA_is_Alk  = ( H%f_Alk_SSA  > 0.0_dp )
+       H%SSA_is_Acid = ( H%f_Acid_SSA > 0.0_dp )
+       H%SSC_is_Alk  = ( H%f_Alk_SSC  > 0.0_dp )
+       H%SSC_is_Acid = ( H%f_Acid_SSC > 0.0_dp )
+    ENDIF
+#endif
 
     ! Other fields
     H%gamma_HO2     = Input_Opt%gamma_HO2

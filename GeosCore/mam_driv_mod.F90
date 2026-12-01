@@ -1305,6 +1305,8 @@ SUBROUTINE MAM_INIT( Input_Opt, State_Chm,  State_Diag, State_Grid, RC )
                                   MAM_ActFiMax, MAM_CBVdFog,                   & ! FAB 11.29
                                   MAM_Set_ActLnSg                                ! FAB 2026-11-02
     USE modal_aero_data, only: alnsg_amode   ! FAB 2026-11-02
+    USE Mam_Gc_Access_Mod, ONLY : MAM_SSGateCont   ! FAB TEST 2026-11-23
+    USE Mam_Gc_Access_Mod, ONLY : MAM_SSCpHMosaic  ! FAB TEST 2026-12-01
     ! !INPUT PARAMETERS:
 !
     TYPE(OptInput), INTENT(IN)    :: Input_Opt   ! Input Options object
@@ -1469,6 +1471,8 @@ END DO
  id_MAMCBCL1 = Ind_('MAMCBCL1') ; id_MAMCBCL2 = Ind_('MAMCBCL2') ; id_MAMCBCL3 = Ind_('MAMCBCL3')
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP SALACL/SALCCL shadowed from MAM Cl- (trop only) : ', lshadow_cl
  IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP NIT/NITs shadowed from MAM NO3- (trop only) : ', lshadow_no3
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: continuous sea-salt halogen gate (TEST): ', MAM_SSGateCont()
+ IF ( masterproc ) WRITE(*,*) 'MAM_INIT: KPP coarse sea-salt H+ from MOSAIC mode 3 (TEST): ', MAM_SSCpHMosaic()
  ! FAB (devnotes 11.27): halide passengers
  id_MAMBR1   = Ind_('MAMBR1'  ) ; id_MAMBR3   = Ind_('MAMBR3'  )
  id_MAMI1    = Ind_('MAMI1'   ) ; id_MAMI3    = Ind_('MAMI3'   )
@@ -3038,6 +3042,7 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
     USE CMN_SIZE_Mod,    ONLY : NDUST, NRHAER
     USE Input_Opt_Mod,   ONLY : OptInput
     USE State_Chm_Mod,   ONLY : ChmState
+    USE Mam_Gc_Access_Mod, ONLY : MAM_SSCpHMosaic  ! FAB TEST 2026-12-01
     USE State_Grid_Mod,  ONLY : GrdState
     USE State_Met_Mod,   ONLY : MetState
     USE precision_mod,   ONLY : fp
@@ -3057,6 +3062,7 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
     ! Composition categories
     INTEGER,  PARAMETER :: cDST = 1, cSNA = 2, cBC = 3, cOM = 4, cSS = 5
     INTEGER,  PARAMETER :: NCAT = 5
+    LOGICAL :: sscPH                ! FAB TEST 2026-12-01 (mam_ssc_ph_mosaic)
     ! GEOS-Chem dust bin effective radii [um] (fullchem_RateLawFuncs.F90:29-35)
     REAL(fp), PARAMETER :: DU_Reff_um(NDUST) = (/ 0.151_fp, 0.253_fp,       &
                            0.402_fp, 0.818_fp, 1.491_fp, 2.417_fp, 3.721_fp /)
@@ -3295,6 +3301,7 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
     ! IsorropAeropH(1) = -log10(H+) -> H%pHSSA(1) -> H%H_conc_Sul used by
     ! HOBr/HOCl/ClNO3 heterogeneous reactions.
     ! -----------------------------------------------------------------------
+    sscPH = MAM_SSCpHMosaic()
     !$OMP PARALLEL DO          &
     !$OMP DEFAULT( SHARED )    &
     !$OMP PRIVATE( I, J, L )  &
@@ -3305,6 +3312,22 @@ SUBROUTINE MAM_to_HETRATES( Input_Opt, State_Chm, State_Grid, State_Met )
        State_Chm%IsorropHplus(I,J,L,1)  = State_Chm%GCMAM(1)%hplus(I,J,L)
        State_Chm%IsorropAeropH(I,J,L,1) =                            &
             -LOG10( MAX( State_Chm%GCMAM(1)%hplus(I,J,L), 1.0e-30_fp ) )
+       ! FAB TEST (2026-12-01): coarse slot from MOSAIC mode 3 (coarse),
+       ! only with &ssalk_input mam_ssc_ph_mosaic = 1 (sscPH). Read by KPP as
+       ! H%H_conc_SSC (HOBr/HOCl on SSC) and H%phSSA(2) (ClNO2 + BrSALC
+       ! branching, Cl path on if pH < 2). hplus = 0 = no valid MOSAIC H+
+       ! (no aerosol water) -> STD pH 5. Switch off: slot 2 left as before
+       ! (never filled under MAM, = 0 from init -> ClNO2 Cl path always on;
+       ! pre-existing, see devnotes / register #10).
+       IF ( sscPH ) THEN
+          State_Chm%IsorropHplus(I,J,L,2) = State_Chm%GCMAM(3)%hplus(I,J,L)
+          IF ( State_Chm%GCMAM(3)%hplus(I,J,L) > 0.0_fp ) THEN
+             State_Chm%IsorropAeropH(I,J,L,2) =                      &
+                  -LOG10( State_Chm%GCMAM(3)%hplus(I,J,L) )
+          ELSE
+             State_Chm%IsorropAeropH(I,J,L,2) = 5.0_fp
+          ENDIF
+       ENDIF
     END DO
     END DO
     END DO

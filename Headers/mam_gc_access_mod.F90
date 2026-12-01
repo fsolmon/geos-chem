@@ -81,6 +81,8 @@ MODULE Mam_Gc_Access_Mod
   PUBLIC :: MAM_Access_Check
   PUBLIC :: MAM_CBCycleTau
   PUBLIC :: MAM_CldHalCB,     MAM_CBCl_Fine, MAM_CBCl_Coarse
+  PUBLIC :: MAM_SSGateCont
+  PUBLIC :: MAM_SSCpHMosaic
   PUBLIC :: MAM_PhotAer
   PUBLIC :: MAM_SSAlk
   PUBLIC :: MAM_ActSs2Conv,   MAM_ActSs2CB, MAM_ActFiMax, MAM_CBVdFog
@@ -145,6 +147,19 @@ MODULE Mam_Gc_Access_Mod
   !          = 4.5e-3 eq/mol Na (= 0.069 eq/kg salt, the STD 0.07)
   REAL(fp), SAVE :: ssCaNa      = 0.0551_fp
   REAL(fp), SAVE :: ssA0Na      = 4.52e-3_fp
+  ! FAB TEST (2026-11-23): continuous sea-salt halogen gate. NOT ADOPTED
+  ! (FS 2026-12-01, devnotes 11.38.8): binary gate kept, this switch is to be
+  ! removed when the binary gate is hardwired, after the noalk/sscph tests.
+  ! &ssalk_input mam_ssalk_gate_cont = 1 makes the KPP sea-salt acid/alkaline
+  ! paths active whenever f_Acid/f_Alk > 0 (area x f weighting kept) instead
+  ! of the STD 1 % switch (SSx_is_Alk = f_Alk > 0.01). Default 0 = rc3/STD.
+  LOGICAL,  SAVE :: ssGateCont  = .FALSE.
+  ! FAB TEST (2026-12-01): coarse sea-salt H+ for KPP from MOSAIC (devnotes
+  ! 11.38.9). Candidate to hardwire with the binary gate, pending the C48 sscph test.
+  ! &ssalk_input mam_ssc_ph_mosaic = 1 sets H%H_conc_SSC from the MOSAIC
+  ! coarse-mode (mode 3) H+ (IsorropAeropH slot 2, filled in MAM_to_HETRATES)
+  ! instead of the STD constant pH 5 (register #10). Default 0 = pH 5.
+  LOGICAL,  SAVE :: sscPHMosaic = .FALSE.
   ! FAB (devnotes 11.25.29, 11.25.36-40; hardwired 11.29): MAM wet removal
   ! and activation, rc3 choices fixed in code (wetscav_mod, mam_driv_mod):
   !  - washout: coarse mode with the STD coarse-aerosol formula, other modes
@@ -266,11 +281,16 @@ CONTAINS
     SUBROUTINE Read_SSAlk_Nml()
       INTEGER  :: ios, iu
       INTEGER  :: mam_ssalk_shadow, mam_halide_passenger
+      INTEGER  :: mam_ssalk_gate_cont                    ! FAB TEST 2026-11-23
+      INTEGER  :: mam_ssc_ph_mosaic                      ! FAB TEST 2026-12-01
       REAL(fp) :: mam_ssalk_ca_na, mam_ssalk_a0_na
       NAMELIST /ssalk_input/ mam_ssalk_shadow, mam_ssalk_ca_na, mam_ssalk_a0_na, &
-                             mam_halide_passenger
+                             mam_halide_passenger, mam_ssalk_gate_cont, &
+                             mam_ssc_ph_mosaic
       mam_ssalk_shadow = 1
       mam_halide_passenger = 1
+      mam_ssalk_gate_cont  = 0
+      mam_ssc_ph_mosaic    = 0
       mam_ssalk_ca_na  = ssCaNa
       mam_ssalk_a0_na  = ssA0Na
       OPEN( NEWUNIT=iu, FILE='namelist', STATUS='OLD', ACTION='READ',        &
@@ -286,6 +306,8 @@ CONTAINS
          // '/= 1 asks for a removed option, see devnotes 11.31'
       IF ( mam_ssalk_ca_na > 0.0_fp ) ssCaNa = mam_ssalk_ca_na
       IF ( mam_ssalk_a0_na > 0.0_fp ) ssA0Na = mam_ssalk_a0_na
+      ssGateCont = ( mam_ssalk_gate_cont == 1 )
+      sscPHMosaic = ( mam_ssc_ph_mosaic == 1 )
     END SUBROUTINE Read_SSAlk_Nml
 
     ! &mamdep_input (see actSs2Conv). Removed-option keys are read and must
@@ -404,6 +426,20 @@ CONTAINS
     IF ( .NOT. isReady ) CALL MAM_Init_Access()
     yes = cldHalCB
   END FUNCTION MAM_CldHalCB
+
+  ! FAB TEST (2026-11-23): continuous sea-salt halogen gate switch
+  FUNCTION MAM_SSGateCont() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = ssGateCont
+  END FUNCTION MAM_SSGateCont
+
+  ! FAB TEST (2026-12-01): coarse sea-salt H+ for KPP from MOSAIC mode 3
+  FUNCTION MAM_SSCpHMosaic() RESULT( yes )
+    LOGICAL :: yes
+    IF ( .NOT. isReady ) CALL MAM_Init_Access()
+    yes = sscPHMosaic
+  END FUNCTION MAM_SSCpHMosaic
 
   FUNCTION MAM_CBCl_Fine( State_Chm, I, J, L ) RESULT( c )
     TYPE(ChmState), INTENT(IN) :: State_Chm
